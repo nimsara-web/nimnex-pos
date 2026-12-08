@@ -1,6 +1,3 @@
-// ============================================================
-// NIMNEX POS v4.1 — Dashboard JS
-// ============================================================
 const token = localStorage.getItem('token');
 if (!token) location.href = '/';
 const API = '/api';
@@ -21,7 +18,6 @@ let purchaseItems = [];
 let currentPage = 'dash';
 let currentJournalCache = [];
 
-// ============ UTILS ============
 function logout() { localStorage.removeItem('token'); location.href = '/'; }
 function closeModal(id) { document.getElementById(id).classList.remove('show'); }
 function openModal(id) { document.getElementById(id).classList.add('show'); }
@@ -35,13 +31,10 @@ function toast(msg, type) {
   document.body.appendChild(t);
   setTimeout(() => t.remove(), 3000);
 }
-function confirmDelete(msg) {
-  return confirm('⚠️ DELETE?\n\n' + msg + '\n\nUndo කරන්න බෑ!');
-}
+function confirmDelete(msg) { return confirm('⚠️ DELETE?\n\n' + msg + '\n\nUndo කරන්න බෑ!'); }
 
 document.getElementById('whoami').textContent = '👤 ' + (localStorage.getItem('username') || 'admin');
 
-// ============ SIDEBAR LOGO ============
 async function loadSidebarLogo() {
   try {
     const s = await fetch(API + '/settings').then(r => r.json());
@@ -51,10 +44,7 @@ async function loadSidebarLogo() {
       img.src = s.logo_url;
       img.style.display = 'block';
       if (ph) ph.style.display = 'none';
-      img.onerror = () => {
-        img.style.display = 'none';
-        if (ph) ph.style.display = 'flex';
-      };
+      img.onerror = () => { img.style.display = 'none'; if (ph) ph.style.display = 'flex'; };
     } else {
       img.style.display = 'none';
       if (ph) ph.style.display = 'flex';
@@ -62,7 +52,6 @@ async function loadSidebarLogo() {
   } catch (e) { console.error(e); }
 }
 
-// ============ REFRESH ALL ============
 async function refreshAll(silent) {
   try {
     const r = await fetch(API + '/refresh-all', { headers: H });
@@ -97,7 +86,6 @@ function renderCurrentPage() {
   if (map[currentPage]) map[currentPage]();
 }
 
-// ============ PAGE SWITCH ============
 function showPage(page, el) {
   currentPage = page;
   document.querySelectorAll('[id^="page-"]').forEach(p => p.style.display = 'none');
@@ -338,9 +326,7 @@ async function viewCustomerHistory(id) {
       ` : ''}
     `;
     box.scrollIntoView({ behavior: 'smooth' });
-  } catch (e) {
-    box.innerHTML = '❌ ' + e.message;
-  }
+  } catch (e) { box.innerHTML = '❌ ' + e.message; }
 }
 
 function openCustModal() {
@@ -664,14 +650,29 @@ async function deleteCustomOrder(id, no) {
 // ============ NEW BILL ============
 async function prepareNewBill() {
   await refreshAll(true);
+
+  try {
+    const areasRes = await fetch(API + '/areas', { headers: H });
+    if (areasRes.ok) {
+      areasCache = await areasRes.json();
+      DATA.areas = areasCache;
+      console.log('✅ Areas loaded:', areasCache.length, 'areas');
+    }
+  } catch (e) {
+    console.warn('Areas fetch failed:', e);
+  }
+
   document.getElementById('customerSelect').innerHTML =
     '<option value="">-- Walk-in Customer --</option>' +
     customersCache.map(c => `<option value="${c._id}">${c.name} (${c.phone || 'no phone'})</option>`).join('');
   document.getElementById('itemSelect').innerHTML =
     itemsCache.map(i => `<option value="${i._id}">${i.name} - ${fmt(i.price)}</option>`).join('');
-  document.getElementById('b_delivery_area').innerHTML =
-    '<option value="">-- Select Area --</option>' +
-    areasCache.filter(a => a.active).map(a => `<option value="${a.name}">${a.name} (Rs ${a.deliveryFee || 0})</option>`).join('');
+
+  const activeAreas = areasCache.filter(a => a.active !== false);
+  const areaSelect = document.getElementById('b_delivery_area');
+  areaSelect.innerHTML = '<option value="">-- Select Area --</option>' +
+    activeAreas.map(a => `<option value="${a.name}" data-fee="${a.deliveryFee || 0}">${a.name} (Rs ${(a.deliveryFee || 0).toLocaleString()})</option>`).join('');
+  console.log('🎯 Area dropdown populated:', activeAreas.length, 'active areas');
 
   if (!window.__editingInvoiceId) {
     billItems = [];
@@ -722,13 +723,30 @@ function onDeliveryToggle() {
 }
 
 function onAreaChange() {
-  const areaName = document.getElementById('b_delivery_area').value;
+  const select = document.getElementById('b_delivery_area');
+  const areaName = select.value;
+  const selectedOption = select.options[select.selectedIndex];
+  const dataFee = selectedOption?.dataset?.fee;
   const area = areasCache.find(a => a.name === areaName);
-  const fee = area ? (area.deliveryFee || 0) : 0;
-  document.getElementById('b_delivery_fee').value = fee;
-  if (areaName && !document.getElementById('b_daddr').value) {
-    document.getElementById('b_daddr').value = document.getElementById('b_caddr').value;
+
+  let fee = 0;
+  if (area) {
+    fee = area.deliveryFee || 0;
+  } else if (dataFee !== undefined) {
+    fee = parseFloat(dataFee) || 0;
   }
+
+  document.getElementById('b_delivery_fee').value = fee;
+
+  if (areaName && !document.getElementById('b_daddr').value) {
+    document.getElementById('b_daddr').value = document.getElementById('b_caddr').value || '';
+  }
+  if (areaName) {
+    if (!document.getElementById('b_recipient_name').value) document.getElementById('b_recipient_name').value = document.getElementById('b_cname').value || '';
+    if (!document.getElementById('b_recipient_phone').value) document.getElementById('b_recipient_phone').value = document.getElementById('b_cphone').value || '';
+    if (!document.getElementById('b_recipient_address').value) document.getElementById('b_recipient_address').value = document.getElementById('b_daddr').value || '';
+  }
+
   updateTotals();
 }
 
@@ -913,6 +931,62 @@ function cancelEdit() {
   toast('Cancelled');
 }
 
+async function refreshAreasInBill() {
+  try {
+    const r = await fetch(API + '/areas', { headers: H });
+    if (!r.ok) throw new Error('API failed');
+    areasCache = await r.json();
+    DATA.areas = areasCache;
+
+    const activeAreas = areasCache.filter(a => a.active !== false);
+    const select = document.getElementById('b_delivery_area');
+    const current = select.value;
+    select.innerHTML = '<option value="">-- Select Area --</option>' +
+      activeAreas.map(a => `<option value="${a.name}" data-fee="${a.deliveryFee || 0}">${a.name} (Rs ${(a.deliveryFee || 0).toLocaleString()})</option>`).join('');
+    if (current) select.value = current;
+
+    toast('🔄 Areas refreshed — ' + activeAreas.length + ' active');
+  } catch (e) {
+    toast('❌ ' + e.message, 'error');
+  }
+}
+
+function openQuickAddArea() {
+  document.getElementById('qa_name').value = '';
+  document.getElementById('qa_fee').value = 0;
+  document.getElementById('qa_active').checked = true;
+  openModal('quickAreaModal');
+  setTimeout(() => document.getElementById('qa_name').focus(), 300);
+}
+
+async function saveQuickArea() {
+  const name = document.getElementById('qa_name').value.trim();
+  const fee = parseFloat(document.getElementById('qa_fee').value) || 0;
+  const active = document.getElementById('qa_active').checked;
+
+  if (!name) return alert('Enter area name');
+
+  try {
+    const r = await fetch(API + '/areas', {
+      method: 'POST',
+      headers: H,
+      body: JSON.stringify({ name, deliveryFee: fee, active })
+    });
+    const d = await r.json();
+    if (d.error) return alert('❌ ' + d.error);
+
+    closeModal('quickAreaModal');
+    toast('✅ Area added: ' + name);
+
+    await refreshAreasInBill();
+    const select = document.getElementById('b_delivery_area');
+    select.value = name;
+    onAreaChange();
+  } catch (e) {
+    alert('❌ ' + e.message);
+  }
+}
+
 // ============ INVOICES ============
 function renderInvoices(inv) {
   if (!inv.length) {
@@ -1030,11 +1104,10 @@ function renderDelivery(inv) {
       <td>${fmt(i.delivery_fee)}</td>
       <td>${fmt(i.balance)} due</td>
       <td><span class="badge badge-${sc[i.delivery_status] || 'pending'}">${(i.delivery_status || 'pending').replace(/_/g, ' ')}</span></td>
-      <td><select onchange="updateDelivery('${i._id}', this.value)">
-        <option value="pending" ${i.delivery_status === 'pending' ? 'selected' : ''}>Pending</option>
-        <option value="out_for_delivery" ${i.delivery_status === 'out_for_delivery' ? 'selected' : ''}>Out</option>
-        <option value="delivered" ${i.delivery_status === 'delivered' ? 'selected' : ''}>Delivered</option>
-      </select></td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn btn-sm btn-gold" onclick="editDeliveryInline('${i._id}')" title="Edit delivery">✏️</button>
+        <a href="/invoice.html?id=${i._id}" target="_blank" class="btn btn-sm btn-outline" title="View invoice">👁️</a>
+      </td>
     </tr>`).join('');
 }
 
@@ -1043,6 +1116,89 @@ async function updateDelivery(id, val) {
     method: 'PUT', headers: H, body: JSON.stringify({ delivery_status: val })
   });
   if ((await r.json()).ok) { toast('✅ Updated'); refreshAll(true); }
+}
+
+function editDeliveryInline(invoiceId) {
+  const inv = DATA.invoices.find(i => i._id === invoiceId);
+  if (!inv) return toast('❌ Invoice not found', 'error');
+  if (!inv.needsDelivery) return toast('❌ No delivery', 'error');
+
+  document.getElementById('deliveryEditBox').style.display = 'block';
+  document.getElementById('delEditInvoiceId').value = invoiceId;
+  document.getElementById('delEditInvoiceNo').textContent = inv.invoice_no;
+
+  const sel = document.getElementById('delEditArea');
+  sel.innerHTML = '<option value="">-- Select Area --</option>' +
+    areasCache.filter(a => a.active !== false).map(a => `<option value="${a.name}" data-fee="${a.deliveryFee || 0}">${a.name} (Rs ${(a.deliveryFee || 0).toLocaleString()})</option>`).join('');
+
+  document.getElementById('delEditArea').value = inv.delivery_area || '';
+  document.getElementById('delEditFee').value = inv.delivery_fee || 0;
+  document.getElementById('delEditStatus').value = inv.delivery_status || 'pending';
+  document.getElementById('delEditRecName').value = inv.recipient_name || '';
+  document.getElementById('delEditRecPhone').value = inv.recipient_phone || '';
+  document.getElementById('delEditRecAddr').value = inv.recipient_address || '';
+  document.getElementById('delEditAddr').value = inv.delivery_address || '';
+  document.getElementById('delEditNotes').value = inv.recipient_notes || '';
+
+  updateDeliveryFeeNote();
+  document.getElementById('deliveryEditBox').scrollIntoView({ behavior: 'smooth' });
+}
+
+function onDelEditAreaChange() {
+  const select = document.getElementById('delEditArea');
+  const areaName = select.value;
+  const selectedOption = select.options[select.selectedIndex];
+  const dataFee = selectedOption?.dataset?.fee;
+  const area = areasCache.find(a => a.name === areaName);
+
+  if (area) {
+    document.getElementById('delEditFee').value = area.deliveryFee || 0;
+  } else if (dataFee !== undefined) {
+    document.getElementById('delEditFee').value = parseFloat(dataFee) || 0;
+  }
+  updateDeliveryFeeNote();
+}
+
+function updateDeliveryFeeNote() {
+  const invId = document.getElementById('delEditInvoiceId').value;
+  const inv = DATA.invoices.find(i => i._id === invId);
+  const newFee = parseFloat(document.getElementById('delEditFee').value) || 0;
+  const oldFee = inv ? (inv.delivery_fee || 0) : 0;
+  const diff = newFee - oldFee;
+
+  let note = '';
+  if (diff === 0) note = '💡 Fee same as before.';
+  else if (diff > 0) note = `⚠️ Fee +Rs ${diff.toLocaleString()} → New total: Rs ${((inv?.total || 0) + diff).toLocaleString()}`;
+  else note = `⚠️ Fee -Rs ${Math.abs(diff).toLocaleString()} → New total: Rs ${((inv?.total || 0) + diff).toLocaleString()}`;
+  document.getElementById('delFeeNote').textContent = note;
+}
+
+async function saveDeliveryEdit() {
+  const invoiceId = document.getElementById('delEditInvoiceId').value;
+  if (!invoiceId) return toast('❌ No invoice', 'error');
+
+  const data = {
+    delivery_status: document.getElementById('delEditStatus').value,
+    delivery_area: document.getElementById('delEditArea').value,
+    delivery_fee: parseFloat(document.getElementById('delEditFee').value) || 0,
+    delivery_address: document.getElementById('delEditAddr').value,
+    recipient_name: document.getElementById('delEditRecName').value,
+    recipient_phone: document.getElementById('delEditRecPhone').value,
+    recipient_address: document.getElementById('delEditRecAddr').value,
+    recipient_notes: document.getElementById('delEditNotes').value
+  };
+
+  try {
+    const r = await fetch(API + '/invoices/' + invoiceId + '/delivery-full', {
+      method: 'PUT', headers: H, body: JSON.stringify(data)
+    });
+    const res = await r.json();
+    if (!res.ok) return toast('❌ ' + (res.error || 'Failed'), 'error');
+    toast('✅ Delivery updated');
+    document.getElementById('deliveryEditBox').style.display = 'none';
+    await refreshAll(true);
+    if (currentPage === 'delivery') renderDelivery(DATA.invoices || []);
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
 // ============ MONEY ============
@@ -1095,10 +1251,7 @@ async function loadMoneySummary() {
 async function loadDailyFlow() {
   const data = await fetch(API + '/money/daily-flow?days=30', { headers: H }).then(r => r.json());
   const el = document.getElementById('dailyFlowChart');
-  if (!data.length) {
-    el.innerHTML = '<div class="empty">No flow data</div>';
-    return;
-  }
+  if (!data.length) { el.innerHTML = '<div class="empty">No flow data</div>'; return; }
   const maxIn = Math.max(...data.map(d => d.in), 1);
   const maxOut = Math.max(...data.map(d => d.out), 1);
   const max = Math.max(maxIn, maxOut);
@@ -1445,18 +1598,35 @@ function downloadCSV(data, fields, name) {
 
 // ============ AREAS ============
 function renderAreas(list) {
-  if (!list.length) {
-    document.getElementById('areasTable').innerHTML = '<tr><td colspan="4"><div class="empty">No areas</div></td></tr>';
+  const search = (document.getElementById('areaSearch')?.value || '').toLowerCase();
+  let filtered = list;
+  if (search) filtered = filtered.filter(a => (a.name || '').toLowerCase().includes(search));
+
+  if (!filtered.length) {
+    document.getElementById('areasTable').innerHTML = '<tr><td colspan="4"><div class="empty"><div class="icon">📍</div>No areas found.<br><small>+ Add Area click කරන්න.</small></div></td></tr>';
     return;
   }
-  document.getElementById('areasTable').innerHTML = list.map(a => `
+
+  document.getElementById('areasTable').innerHTML = filtered.map(a => `
     <tr>
-      <td>${a.name}</td>
-      <td>${fmt(a.deliveryFee)}</td>
-      <td>${a.active ? '✅' : '❌'}</td>
-      <td style="text-align:right">
-        <button class="btn btn-sm btn-gold" onclick='editArea(${JSON.stringify(a).replace(/'/g, "\\'")})'>✏️</button>
-        <button class="btn btn-sm btn-danger" onclick="deleteArea('${a._id}', '${esc(a.name)}')">🗑️</button>
+      <td><b>${a.name}</b></td>
+      <td>
+        <div style="display:flex;align-items:center;gap:8px">
+          <input type="number" step="0.01" value="${a.deliveryFee || 0}"
+            id="fee-${a._id}"
+            style="width:100px;padding:6px 8px;background:var(--black);border:1px solid #333;color:var(--gold);border-radius:6px;font-size:14px;font-weight:bold"
+            onkeydown="if(event.key==='Enter') quickSaveFee('${a._id}')">
+          <button class="btn btn-sm btn-green" onclick="quickSaveFee('${a._id}')" title="Save fee">💾</button>
+        </div>
+      </td>
+      <td>
+        <button class="btn btn-sm ${a.active !== false ? 'btn-green' : 'btn-danger'}" onclick="toggleAreaActive('${a._id}', ${a.active !== false})" title="Toggle">
+          ${a.active !== false ? '✅ Active' : '❌ Inactive'}
+        </button>
+      </td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn btn-sm btn-gold" onclick='editArea(${JSON.stringify(a).replace(/'/g, "\\'")})' title="Edit full">✏️ Edit</button>
+        <button class="btn btn-sm btn-danger" onclick="deleteArea('${a._id}', '${esc(a.name)}')" title="Delete">🗑️</button>
       </td>
     </tr>`).join('');
 }
@@ -1465,6 +1635,7 @@ function openAreaModal() {
   ['areaId','a_name'].forEach(id => document.getElementById(id).value = '');
   document.getElementById('a_fee').value = 0;
   document.getElementById('a_active').checked = true;
+  document.querySelector('#areaModal h3').textContent = '📍 Add / Edit Area';
   openModal('areaModal');
 }
 
@@ -1474,30 +1645,85 @@ function editArea(a) {
   document.getElementById('a_name').value = a.name;
   document.getElementById('a_fee').value = a.deliveryFee || 0;
   document.getElementById('a_active').checked = a.active !== false;
+  document.querySelector('#areaModal h3').textContent = '✏️ Edit: ' + a.name;
+  setTimeout(() => {
+    document.getElementById('a_fee').focus();
+    document.getElementById('a_fee').select();
+  }, 300);
 }
 
 async function saveArea() {
   const id = document.getElementById('areaId').value;
-  const data = {
-    name: document.getElementById('a_name').value,
-    deliveryFee: parseFloat(document.getElementById('a_fee').value) || 0,
-    active: document.getElementById('a_active').checked
-  };
-  if (!data.name) return alert('Enter name');
-  const url = id ? API + '/areas/' + id : API + '/areas';
-  const method = id ? 'PUT' : 'POST';
-  const r = await fetch(url, { method, headers: H, body: JSON.stringify(data) });
-  const res = await r.json();
-  if (res.error) return alert(res.error);
-  closeModal('areaModal');
-  toast('✅ Saved');
-  refreshAll(true);
+  const name = document.getElementById('a_name').value.trim();
+  const fee = parseFloat(document.getElementById('a_fee').value) || 0;
+  const active = document.getElementById('a_active').checked;
+
+  if (!name) return alert('Enter area name');
+
+  const data = { name, deliveryFee: fee, active };
+
+  try {
+    const url = id ? API + '/areas/' + id : API + '/areas';
+    const method = id ? 'PUT' : 'POST';
+    const r = await fetch(url, { method, headers: H, body: JSON.stringify(data) });
+    const res = await r.json();
+    if (res.error) return alert('Error: ' + res.error);
+
+    closeModal('areaModal');
+    toast(id ? '✅ Area updated' : '✅ Area added');
+    refreshAll(true);
+  } catch (e) { alert('Error: ' + e.message); }
 }
 
 async function deleteArea(id, name) {
-  if (!confirmDelete('Area: ' + name)) return;
-  const r = await fetch(API + '/areas/' + id, { method: 'DELETE', headers: H });
-  if ((await r.json()).ok) { toast('✅ Deleted'); refreshAll(true); }
+  if (!confirm(`⚠️ DELETE?\n\nArea: "${name}"\n\nUndo කරන්න බෑ!`)) return;
+  try {
+    const r = await fetch(API + '/areas/' + id, { method: 'DELETE', headers: H });
+    const d = await r.json();
+    if (d.ok) { toast('✅ Area deleted'); refreshAll(true); }
+    else toast('❌ ' + (d.error || 'Failed'), 'error');
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+}
+
+async function quickSaveFee(id) {
+  const feeInput = document.getElementById('fee-' + id);
+  if (!feeInput) return;
+  const fee = parseFloat(feeInput.value) || 0;
+  try {
+    const r = await fetch(API + '/areas/' + id, {
+      method: 'PUT',
+      headers: H,
+      body: JSON.stringify({ deliveryFee: fee })
+    });
+    const d = await r.json();
+    if (d.ok) {
+      toast('✅ Fee updated to Rs ' + fee.toLocaleString());
+      const area = areasCache.find(a => a._id === id);
+      if (area) area.deliveryFee = fee;
+    } else {
+      toast('❌ ' + (d.error || 'Failed'), 'error');
+    }
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+}
+
+async function toggleAreaActive(id, currentActive) {
+  const newActive = !currentActive;
+  try {
+    const r = await fetch(API + '/areas/' + id, {
+      method: 'PUT',
+      headers: H,
+      body: JSON.stringify({ active: newActive })
+    });
+    const d = await r.json();
+    if (d.ok) {
+      toast(newActive ? '✅ Area activated' : '⚠️ Area disabled');
+      const area = areasCache.find(a => a._id === id);
+      if (area) area.active = newActive;
+      renderAreas(DATA.areas || []);
+    } else {
+      toast('❌ ' + (d.error || 'Failed'), 'error');
+    }
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
 // ============ BACKUP ============
@@ -1532,9 +1758,7 @@ async function restoreBackup() {
         alert('✅ Restored!\n\n' + counts);
         refreshAll(true);
       } else alert('❌ ' + res.error);
-    } catch (err) {
-      alert('❌ Invalid file: ' + err.message);
-    }
+    } catch (err) { alert('❌ Invalid file: ' + err.message); }
   };
   reader.readAsText(file);
 }
