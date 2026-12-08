@@ -1,0 +1,8 @@
+fetch('/api/emergency-reset', {
+  method: 'POST',
+  headers: {'Content-Type': 'application/json'},
+  body: JSON.stringify({
+    secret: 'nimnex-reset-2024',
+    newPassword: 'nimnex123'
+  })
+})
