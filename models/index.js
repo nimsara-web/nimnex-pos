@@ -79,7 +79,7 @@ const purchaseSchema = new mongoose.Schema({
   date: { type: Date, default: Date.now }
 }, { timestamps: true });
 
-// ============ INVOICE ============
+// ============ INVOICE (with item-level delivery) ============
 const invoiceItemSchema = new mongoose.Schema({
   item_id: mongoose.Schema.Types.ObjectId,
   item_name: String,
@@ -89,7 +89,8 @@ const invoiceItemSchema = new mongoose.Schema({
   qty: Number,
   price: Number,
   cost: Number,
-  total: Number
+  total: Number,
+  needsDelivery: { type: Boolean, default: false }
 }, { _id: false });
 
 const invoiceSchema = new mongoose.Schema({
@@ -109,7 +110,8 @@ const invoiceSchema = new mongoose.Schema({
   payment_method: { type: String, default: 'cash' },
   payment_type: { type: String, default: 'pay_now' },
   status: { type: String, default: 'pending' },
-  delivery_status: { type: String, default: 'pending' },
+  needsDelivery: { type: Boolean, default: false },
+  delivery_status: { type: String, default: 'not_required' },
   delivery_address: String,
   delivery_date: Date,
   notes: String
