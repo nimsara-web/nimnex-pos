@@ -22,20 +22,21 @@ app.use(express.static('public'));
 app.use('/uploads', express.static('uploads'));
 if (!fs.existsSync('uploads')) fs.mkdirSync('uploads');
 
-// ============ DB CONNECT ============
+// ============================================================
+// DB CONNECT
+// ============================================================
 async function connectDB() {
   try {
     await mongoose.connect(process.env.MONGODB_URI);
-    console.log('✅ MongoDB connected:', mongoose.connection.name);
+    console.log('✅ MongoDB:', mongoose.connection.name);
 
     const adminUsername = process.env.ADMIN_USER || 'admin';
     const adminPassword = process.env.ADMIN_PASS || 'nimnex123';
     const exists = await User.findOne({ username: adminUsername });
-
     if (!exists) {
       const hash = await bcrypt.hash(adminPassword, 10);
       await User.create({ username: adminUsername, password: hash, role: 'admin' });
-      console.log('✅ Default admin created');
+      console.log('✅ Admin created');
     }
 
     const settings = [
@@ -43,55 +44,38 @@ async function connectDB() {
       { key: 'brand_name', value: 'NIMNEX BRAND' },
       { key: 'whatsapp', value: '0784280074' },
       { key: 'address', value: '' },
-      { key: 'receipt_footer', value: 'Thank you! Come again.' }
+      { key: 'receipt_footer', value: 'Thank you! Come again.' },
+      { key: 'pickup_location', value: 'NIMNEX Store' }
     ];
     for (const s of settings) {
       await Setting.updateOne({ key: s.key }, { $setOnInsert: s }, { upsert: true });
     }
 
-    // Default areas
     const defaultAreas = ['Colombo', 'Kandy', 'Galle', 'Negombo', 'Other'];
     for (const name of defaultAreas) {
-      await Area.updateOne({ name }, { $setOnInsert: { name, deliveryFee: name === 'Colombo' ? 300 : 500 } }, { upsert: true });
+      await Area.updateOne(
+        { name },
+        { $setOnInsert: { name, deliveryFee: name === 'Colombo' ? 300 : 500 } },
+        { upsert: true }
+      );
     }
 
-    // Migrations
+    // Migration — old invoices
     await Invoice.updateMany(
       { needsDelivery: { $exists: false } },
-      { $set: { needsDelivery: false, delivery_status: 'not_required', delivery_fee: 0 } }
+      { $set: { needsDelivery: false, delivery_status: null, delivery_fee: 0 } }
     );
-    const oldJ = await Journal.find({});
-    let jMig = 0;
-    for (const j of oldJ) {
-      let changed = false;
-      j.lines.forEach(line => {
-        if (!line.accountType) {
-          const a = (line.account || '').toLowerCase();
-          if (a.includes('cash')) line.accountType = 'cash';
-          else if (a.includes('bank')) line.accountType = 'bank';
-          else if (a.includes('receivable')) line.accountType = 'receivable';
-          else if (a.includes('payable')) line.accountType = 'payable';
-          else if (a.includes('sales')) line.accountType = 'sales';
-          else if (a.includes('cogs')) line.accountType = 'cogs';
-          else if (a.includes('inventory')) line.accountType = 'inventory';
-          else if (a.includes('expense')) line.accountType = 'expense';
-          else if (a.includes('capital')) line.accountType = 'capital';
-          else line.accountType = 'other';
-          changed = true;
-        }
-      });
-      if (changed) { j.markModified('lines'); await j.save(); jMig++; }
-    }
-    if (jMig > 0) console.log('✅ Migrated', jMig, 'journals');
 
-    console.log('✅ System ready');
+    console.log('✅ Ready');
   } catch (err) {
-    console.error('❌ MongoDB failed:', err);
+    console.error('❌ DB fail:', err);
     process.exit(1);
   }
 }
 
-// ============ HELPERS ============
+// ============================================================
+// HELPERS
+// ============================================================
 function auth(req, res, next) {
   const token = req.headers['authorization']?.split(' ')[1];
   if (!token) return res.status(401).json({ error: 'No token' });
@@ -159,8 +143,7 @@ async function getAccountBalances() {
     { $group: {
       _id: { $ifNull: ['$lines.account', 'Unknown'] },
       type: { $first: { $ifNull: ['$lines.accountType', 'other'] } },
-      debit: { $sum: '$lines.debit' },
-      credit: { $sum: '$lines.credit' }
+      debit: { $sum: '$lines.debit' }, credit: { $sum: '$lines.credit' }
     }}
   ]);
   const balances = {};
@@ -169,8 +152,7 @@ async function getAccountBalances() {
     const isDebitNormal = ['cash', 'bank', 'receivable', 'expense', 'cogs', 'inventory'].includes(type);
     const balance = isDebitNormal ? (r.debit - r.credit) : (r.credit - r.debit);
     balances[r._id] = {
-      account: r._id, type,
-      debit: r.debit || 0, credit: r.credit || 0,
+      account: r._id, type, debit: r.debit || 0, credit: r.credit || 0,
       balance: Math.round(balance * 100) / 100,
       normal: isDebitNormal ? 'debit' : 'credit'
     };
@@ -178,18 +160,18 @@ async function getAccountBalances() {
   return balances;
 }
 
-// ============ AUTH ============
+// ============================================================
+// AUTH
+// ============================================================
 app.post('/api/login', async (req, res) => {
   try {
     const { username, password } = req.body;
     console.log('🔐 Login:', username);
     if (!username || !password) return res.status(400).json({ error: 'Missing fields' });
-
     const user = await User.findOne({ username: String(username).trim() });
     if (!user) return res.status(401).json({ error: 'Invalid username or password' });
     const ok = await bcrypt.compare(password, user.password);
     if (!ok) return res.status(401).json({ error: 'Invalid username or password' });
-
     const token = jwt.sign({ id: user._id, username: user.username, role: user.role },
       process.env.JWT_SECRET, { expiresIn: '30d' });
     res.json({ token, username: user.username, role: user.role });
@@ -204,7 +186,7 @@ app.post('/api/emergency-reset', async (req, res) => {
     const result = await User.findOneAndUpdate(
       { username: process.env.ADMIN_USER || 'admin' },
       { password: hash }, { upsert: true, new: true });
-    res.json({ ok: true, message: 'Password reset for ' + result.username });
+    res.json({ ok: true, message: 'Reset for ' + result.username });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -220,7 +202,9 @@ app.post('/api/change-password', auth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ============ ITEMS (with barcode) ============
+// ============================================================
+// ITEMS
+// ============================================================
 app.get('/api/items', auth, async (req, res) => {
   const items = await Item.find().sort({ createdAt: -1 }).populate('supplier', 'name phone');
   res.json(items);
@@ -232,7 +216,6 @@ app.post('/api/items', auth, async (req, res) => {
     if (data.hasVariants && Array.isArray(data.variants)) {
       data.stock = data.variants.reduce((s, v) => s + (v.stock || 0), 0);
     }
-    // Auto-generate barcode if not provided
     if (!data.barcode && data.code) data.barcode = data.code;
     const item = await Item.create(data);
     res.json({ id: item._id });
@@ -258,38 +241,33 @@ app.delete('/api/items/:id', auth, async (req, res) => {
   res.json({ ok: true });
 });
 
-// Barcode lookup
 app.get('/api/items/barcode/:code', auth, async (req, res) => {
   try {
-    const code = req.params.code;
-    const item = await Item.findOne({ $or: [{ barcode: code }, { code: code }] });
+    const item = await Item.findOne({ $or: [{ barcode: req.params.code }, { code: req.params.code }] });
     if (!item) return res.status(404).json({ error: 'Not found' });
     res.json(item);
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-// ============ CUSTOMERS ============
+// ============================================================
+// CUSTOMERS
+// ============================================================
 app.get('/api/customers', auth, async (req, res) => {
-  const list = await Customer.find().sort({ createdAt: -1 });
-  res.json(list);
+  res.json(await Customer.find().sort({ createdAt: -1 }));
 });
-
 app.post('/api/customers', auth, async (req, res) => {
   const c = await Customer.create(req.body);
   res.json({ id: c._id });
 });
-
 app.put('/api/customers/:id', auth, async (req, res) => {
   await Customer.findByIdAndUpdate(req.params.id, req.body);
   res.json({ ok: true });
 });
-
 app.delete('/api/customers/:id', auth, async (req, res) => {
   await Customer.findByIdAndDelete(req.params.id);
   res.json({ ok: true });
 });
 
-// Customer history
 app.get('/api/customers/:id/history', auth, async (req, res) => {
   try {
     const invoices = await Invoice.find({ customer_id: req.params.id }).sort({ createdAt: -1 });
@@ -298,19 +276,16 @@ app.get('/api/customers/:id/history', auth, async (req, res) => {
     const totalDue = invoices.reduce((s, i) => s + (i.balance || 0), 0);
     res.json({
       invoices, customOrders,
-      stats: {
-        totalOrders: invoices.length,
-        totalSpent, totalDue,
-        lastOrder: invoices[0]?.createdAt || null
-      }
+      stats: { totalOrders: invoices.length, totalSpent, totalDue, lastOrder: invoices[0]?.createdAt || null }
     });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ============ SUPPLIERS ============
+// ============================================================
+// SUPPLIERS
+// ============================================================
 app.get('/api/suppliers', auth, async (req, res) => {
-  const list = await Supplier.find().sort({ createdAt: -1 });
-  res.json(list);
+  res.json(await Supplier.find().sort({ createdAt: -1 }));
 });
 app.post('/api/suppliers', auth, async (req, res) => {
   const s = await Supplier.create(req.body);
@@ -325,38 +300,34 @@ app.delete('/api/suppliers/:id', auth, async (req, res) => {
   res.json({ ok: true });
 });
 
-// ============ AREAS (delivery fees) ============
+// ============================================================
+// AREAS
+// ============================================================
 app.get('/api/areas', auth, async (req, res) => {
-  const list = await Area.find().sort({ name: 1 });
-  res.json(list);
+  res.json(await Area.find().sort({ name: 1 }));
 });
-
 app.post('/api/areas', auth, async (req, res) => {
-  try {
-    const a = await Area.create(req.body);
-    res.json({ id: a._id });
-  } catch (e) {
+  try { res.json({ id: (await Area.create(req.body))._id }); }
+  catch (e) {
     if (e.code === 11000) return res.status(400).json({ error: 'Area exists' });
     res.status(400).json({ error: e.message });
   }
 });
-
 app.put('/api/areas/:id', auth, async (req, res) => {
   await Area.findByIdAndUpdate(req.params.id, req.body);
   res.json({ ok: true });
 });
-
 app.delete('/api/areas/:id', auth, async (req, res) => {
   await Area.findByIdAndDelete(req.params.id);
   res.json({ ok: true });
 });
 
-// ============ CUSTOM ORDERS ============
+// ============================================================
+// CUSTOM ORDERS
+// ============================================================
 app.get('/api/custom-orders', auth, async (req, res) => {
-  const list = await CustomOrder.find().sort({ createdAt: -1 });
-  res.json(list);
+  res.json(await CustomOrder.find().sort({ createdAt: -1 }));
 });
-
 app.post('/api/custom-orders', auth, async (req, res) => {
   try {
     const data = { ...req.body };
@@ -364,15 +335,10 @@ app.post('/api/custom-orders', auth, async (req, res) => {
     const total = (data.qty || 1) * (data.unit_price || 0);
     data.total = total;
     data.balance = total - (data.advance || 0);
-
     const order = await CustomOrder.create(data);
     res.json({ id: order._id, order_no: order.order_no });
-  } catch (e) {
-    console.error(e);
-    res.status(400).json({ error: e.message });
-  }
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
-
 app.put('/api/custom-orders/:id', auth, async (req, res) => {
   try {
     const data = { ...req.body };
@@ -383,13 +349,11 @@ app.put('/api/custom-orders/:id', auth, async (req, res) => {
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
-
 app.delete('/api/custom-orders/:id', auth, async (req, res) => {
   await CustomOrder.findByIdAndDelete(req.params.id);
   res.json({ ok: true });
 });
 
-// Upload design
 const designStorage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, 'uploads/'),
   filename: (req, file, cb) => cb(null, 'design_' + Date.now() + path.extname(file.originalname))
@@ -399,21 +363,21 @@ const designUpload = multer({ storage: designStorage, limits: { fileSize: 8 * 10
 app.post('/api/custom-orders/:id/design', auth, designUpload.single('design'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file' });
-    const filePath = req.file.path;
+    const data = fs.readFileSync(req.file.path);
     let ext = path.extname(req.file.filename).toLowerCase().replace('.', '') || 'jpeg';
     if (ext === 'jpg') ext = 'jpeg';
-    const data = fs.readFileSync(filePath);
     const base64 = `data:image/${ext};base64,${data.toString('base64')}`;
     await CustomOrder.findByIdAndUpdate(req.params.id, { design_url: base64 });
-    fs.unlinkSync(filePath);
+    fs.unlinkSync(req.file.path);
     res.json({ ok: true, size: data.length });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ============ PURCHASES ============
+// ============================================================
+// PURCHASES
+// ============================================================
 app.get('/api/purchases', auth, async (req, res) => {
-  const list = await Purchase.find().sort({ createdAt: -1 });
-  res.json(list);
+  res.json(await Purchase.find().sort({ createdAt: -1 }));
 });
 
 app.post('/api/purchases', auth, async (req, res) => {
@@ -455,7 +419,7 @@ app.post('/api/purchases', auth, async (req, res) => {
 
     await postJournal({
       ref: purchase._id.toString(), refType: 'purchase',
-      description: 'Stock purchase ' + purchase_no,
+      description: 'Purchase ' + purchase_no,
       lines: [
         { account: 'Inventory', accountType: 'inventory', debit: total, credit: 0 },
         { account: 'Cash', accountType: 'cash', debit: 0, credit: paid || 0 },
@@ -495,10 +459,11 @@ app.delete('/api/purchases/:id', auth, async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-// ============ INVOICES ============
+// ============================================================
+// INVOICES (with recipient + pickup)
+// ============================================================
 app.get('/api/invoices', auth, async (req, res) => {
-  const list = await Invoice.find().sort({ createdAt: -1 }).limit(500);
-  res.json(list);
+  res.json(await Invoice.find().sort({ createdAt: -1 }).limit(500));
 });
 
 app.get('/api/invoices/:id', auth, async (req, res) => {
@@ -515,21 +480,22 @@ app.post('/api/invoices', auth, async (req, res) => {
       customer_id, customer_name, customer_phone, customer_address,
       items, discount, delivery_fee, delivery_area, paid,
       payment_method, payment_type, needsDelivery,
-      delivery_address, delivery_date, notes
+      delivery_address, delivery_date,
+      recipient_name, recipient_phone, recipient_address, recipient_notes,
+      pickup_location, pickup_notes,
+      notes
     } = req.body;
 
     if (!items || !items.length) return res.status(400).json({ error: 'No items' });
 
+    const invoiceNeedsDelivery = needsDelivery === true;
     const subtotal = items.reduce((s, i) => s + (i.price * i.qty), 0);
     const totalCost = items.reduce((s, i) => s + ((i.cost || 0) * i.qty), 0);
-    const delFee = Number(delivery_fee) || 0;
+    const delFee = invoiceNeedsDelivery ? (Number(delivery_fee) || 0) : 0;
     const total = subtotal - (discount || 0) + delFee;
     const balance = total - (paid || 0);
     const profit = total - totalCost - delFee;
     const invoice_no = await nextNo('invoice', 'NIM-');
-
-    const hasDeliveryItem = items.some(it => it.needsDelivery === true);
-    const invoiceNeedsDelivery = needsDelivery === true || hasDeliveryItem;
 
     const invoice = await Invoice.create({
       invoice_no, customer_id, customer_name, customer_phone, customer_address,
@@ -538,23 +504,30 @@ app.post('/api/invoices', auth, async (req, res) => {
         variantId: it.variantId, size: it.size, color: it.color,
         qty: it.qty, price: it.price, cost: it.cost || 0,
         total: it.price * it.qty,
-        needsDelivery: it.needsDelivery === true
+        needsDelivery: invoiceNeedsDelivery
       })),
       subtotal, discount: discount || 0,
-      delivery_fee: delFee, delivery_area,
+      delivery_fee: delFee,
+      delivery_area: invoiceNeedsDelivery ? (delivery_area || '') : '',
       total, paid: paid || 0, balance, totalCost, profit,
       payment_method: payment_method || 'cash',
       payment_type: payment_type || 'pay_now',
       status: balance <= 0 ? 'paid' : 'pending',
       needsDelivery: invoiceNeedsDelivery,
-      delivery_status: invoiceNeedsDelivery ? 'pending' : 'not_required',
+      delivery_status: invoiceNeedsDelivery ? 'pending' : null,
       delivery_address: invoiceNeedsDelivery ? (delivery_address || customer_address) : '',
-      delivery_date, notes
+      delivery_date: invoiceNeedsDelivery ? delivery_date : null,
+      recipient_name: invoiceNeedsDelivery ? (recipient_name || customer_name) : '',
+      recipient_phone: invoiceNeedsDelivery ? (recipient_phone || customer_phone) : '',
+      recipient_address: invoiceNeedsDelivery ? (recipient_address || delivery_address || customer_address) : '',
+      recipient_notes: recipient_notes || '',
+      pickup_location: !invoiceNeedsDelivery ? (pickup_location || '') : '',
+      pickup_notes: !invoiceNeedsDelivery ? (pickup_notes || '') : '',
+      notes
     });
 
     await applyInvoiceStock(items);
 
-    // Update customer stats
     if (customer_id) {
       await Customer.findByIdAndUpdate(customer_id, {
         $inc: { totalSpent: paid || 0, totalOrders: 1 }
@@ -574,11 +547,96 @@ app.post('/api/invoices', auth, async (req, res) => {
       createdBy: req.user.username
     });
 
-    res.json({ id: invoice._id, invoice_no, profit, needsDelivery: invoiceNeedsDelivery });
+    res.json({
+      id: invoice._id, invoice_no, profit,
+      needsDelivery: invoiceNeedsDelivery
+    });
   } catch (e) {
     console.error(e);
     res.status(400).json({ error: e.message });
   }
+});
+
+app.put('/api/invoices/:id', auth, async (req, res) => {
+  try {
+    const inv = await Invoice.findById(req.params.id);
+    if (!inv) return res.status(404).json({ error: 'Invoice not found' });
+
+    await restoreInvoiceStock(inv);
+    await Journal.deleteMany({ ref: inv._id.toString() });
+
+    const {
+      customer_id, customer_name, customer_phone, customer_address,
+      items, discount, delivery_fee, delivery_area, paid,
+      payment_method, payment_type, needsDelivery,
+      delivery_address, delivery_status,
+      recipient_name, recipient_phone, recipient_address, recipient_notes,
+      pickup_location, pickup_notes,
+      notes
+    } = req.body;
+
+    if (!items || !items.length) return res.status(400).json({ error: 'No items' });
+
+    const invoiceNeedsDelivery = needsDelivery === true;
+    const subtotal = items.reduce((s, i) => s + (i.price * i.qty), 0);
+    const totalCost = items.reduce((s, i) => s + ((i.cost || 0) * i.qty), 0);
+    const delFee = invoiceNeedsDelivery ? (Number(delivery_fee) || 0) : 0;
+    const total = subtotal - (discount || 0) + delFee;
+    const balance = total - (paid || 0);
+    const profit = total - totalCost - delFee;
+
+    inv.customer_id = customer_id || null;
+    inv.customer_name = customer_name;
+    inv.customer_phone = customer_phone;
+    inv.customer_address = customer_address;
+    inv.items = items.map(it => ({
+      item_id: it.id, item_name: it.name,
+      variantId: it.variantId, size: it.size, color: it.color,
+      qty: it.qty, price: it.price, cost: it.cost || 0,
+      total: it.price * it.qty,
+      needsDelivery: invoiceNeedsDelivery
+    }));
+    inv.subtotal = subtotal;
+    inv.discount = discount || 0;
+    inv.delivery_fee = delFee;
+    inv.delivery_area = invoiceNeedsDelivery ? (delivery_area || '') : '';
+    inv.total = total;
+    inv.totalCost = totalCost;
+    inv.profit = profit;
+    inv.paid = paid || 0;
+    inv.balance = balance;
+    inv.payment_method = payment_method || 'cash';
+    inv.payment_type = payment_type || 'pay_now';
+    inv.status = balance <= 0 ? 'paid' : 'pending';
+    inv.needsDelivery = invoiceNeedsDelivery;
+    inv.delivery_status = invoiceNeedsDelivery ? (delivery_status || 'pending') : null;
+    inv.delivery_address = invoiceNeedsDelivery ? (delivery_address || customer_address) : '';
+    inv.recipient_name = invoiceNeedsDelivery ? (recipient_name || customer_name) : '';
+    inv.recipient_phone = invoiceNeedsDelivery ? (recipient_phone || customer_phone) : '';
+    inv.recipient_address = invoiceNeedsDelivery ? (recipient_address || delivery_address || customer_address) : '';
+    inv.recipient_notes = recipient_notes || '';
+    inv.pickup_location = !invoiceNeedsDelivery ? (pickup_location || '') : '';
+    inv.pickup_notes = !invoiceNeedsDelivery ? (pickup_notes || '') : '';
+    inv.notes = notes || '';
+    await inv.save();
+
+    await applyInvoiceStock(items);
+
+    await postJournal({
+      ref: inv._id.toString(), refType: 'invoice',
+      description: 'Sale (edited) ' + inv.invoice_no,
+      lines: [
+        { account: 'Cash', accountType: 'cash', debit: paid || 0, credit: 0 },
+        { account: 'Receivable', accountType: 'receivable', debit: total - (paid || 0), credit: 0 },
+        { account: 'Sales', accountType: 'sales', debit: 0, credit: total },
+        { account: 'COGS', accountType: 'cogs', debit: totalCost, credit: 0 },
+        { account: 'Inventory', accountType: 'inventory', debit: 0, credit: totalCost }
+      ],
+      createdBy: req.user.username
+    });
+
+    res.json({ ok: true, profit, needsDelivery: invoiceNeedsDelivery });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 app.delete('/api/invoices/:id', auth, async (req, res) => {
@@ -602,7 +660,13 @@ app.put('/api/invoices/:id/delivery', auth, async (req, res) => {
     const inv = await Invoice.findById(req.params.id);
     if (!inv) return res.status(404).json({ error: 'Not found' });
     if (!inv.needsDelivery) return res.status(400).json({ error: 'No delivery' });
-    await Invoice.findByIdAndUpdate(req.params.id, { delivery_status: req.body.delivery_status });
+    await Invoice.findByIdAndUpdate(req.params.id, {
+      delivery_status: req.body.delivery_status,
+      recipient_name: req.body.recipient_name || inv.recipient_name,
+      recipient_phone: req.body.recipient_phone || inv.recipient_phone,
+      recipient_address: req.body.recipient_address || inv.recipient_address,
+      recipient_notes: req.body.recipient_notes || inv.recipient_notes
+    });
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -637,10 +701,11 @@ app.put('/api/invoices/:id/payment', auth, async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-// ============ EXPENSES ============
+// ============================================================
+// EXPENSES
+// ============================================================
 app.get('/api/expenses', auth, async (req, res) => {
-  const list = await Expense.find().sort({ createdAt: -1 });
-  res.json(list);
+  res.json(await Expense.find().sort({ createdAt: -1 }));
 });
 
 app.post('/api/expenses', auth, async (req, res) => {
@@ -667,7 +732,7 @@ app.put('/api/expenses/:id', auth, async (req, res) => {
     await Journal.deleteMany({ ref: exp._id.toString() });
     await postJournal({
       ref: exp._id.toString(), refType: 'expense',
-      description: 'Expense (edited): ' + exp.title,
+      description: 'Expense: ' + exp.title,
       lines: [
         { account: 'Expense - ' + (exp.category || 'Other'), accountType: 'expense', debit: exp.amount, credit: 0 },
         { account: 'Cash', accountType: 'cash', debit: 0, credit: exp.amount }
@@ -688,10 +753,11 @@ app.delete('/api/expenses/:id', auth, async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-// ============ JOURNAL ============
+// ============================================================
+// JOURNAL
+// ============================================================
 app.get('/api/journal', auth, async (req, res) => {
-  const list = await Journal.find().sort({ createdAt: -1 }).limit(500);
-  res.json(list);
+  res.json(await Journal.find().sort({ createdAt: -1 }).limit(500));
 });
 
 app.post('/api/journal', auth, async (req, res) => {
@@ -699,7 +765,7 @@ app.post('/api/journal', auth, async (req, res) => {
     const { date, description, lines } = req.body;
     const td = lines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
     const tc = lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
-    if (Math.abs(td - tc) > 0.01) return res.status(400).json({ error: `Not balanced` });
+    if (Math.abs(td - tc) > 0.01) return res.status(400).json({ error: 'Not balanced' });
     const j = await postJournal({ date: date || new Date(), refType: 'manual', description, lines, createdBy: req.user.username });
     res.json({ id: j._id });
   } catch (e) { res.status(400).json({ error: e.message }); }
@@ -709,7 +775,7 @@ app.put('/api/journal/:id', auth, async (req, res) => {
   try {
     const j = await Journal.findById(req.params.id);
     if (!j) return res.status(404).json({ error: 'Not found' });
-    const { description, lines, date } = req.body;
+    const { description, lines } = req.body;
     if (lines && lines.length) {
       const td = lines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
       const tc = lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
@@ -720,7 +786,6 @@ app.put('/api/journal/:id', auth, async (req, res) => {
       }));
     }
     if (description !== undefined) j.description = description;
-    if (date) j.date = new Date(date);
     j.markModified('lines');
     await j.save();
     res.json({ ok: true });
@@ -728,13 +793,13 @@ app.put('/api/journal/:id', auth, async (req, res) => {
 });
 
 app.delete('/api/journal/:id', auth, async (req, res) => {
-  try {
-    await Journal.findByIdAndDelete(req.params.id);
-    res.json({ ok: true, message: 'Deleted' });
-  } catch (e) { res.status(400).json({ error: e.message }); }
+  await Journal.findByIdAndDelete(req.params.id);
+  res.json({ ok: true });
 });
 
-// ============ MONEY ============
+// ============================================================
+// MONEY
+// ============================================================
 app.get('/api/money/balances', auth, async (req, res) => {
   const balances = await getAccountBalances();
   const grouped = {
@@ -784,8 +849,8 @@ app.get('/api/money/summary', auth, async (req, res) => {
 
 app.post('/api/money/transfer', auth, async (req, res) => {
   const { fromAccount, toAccount, amount, description } = req.body;
-  if (!fromAccount || !toAccount || !amount || amount <= 0) return res.status(400).json({ error: 'Missing fields' });
-  if (fromAccount === toAccount) return res.status(400).json({ error: 'Same account' });
+  if (!fromAccount || !toAccount || !amount || amount <= 0) return res.status(400).json({ error: 'Missing' });
+  if (fromAccount === toAccount) return res.status(400).json({ error: 'Same' });
   const fromType = fromAccount.toLowerCase().includes('bank') ? 'bank' : 'cash';
   const toType = toAccount.toLowerCase().includes('bank') ? 'bank' : 'cash';
   const journal = await Journal.create({
@@ -822,17 +887,16 @@ app.post('/api/money/capital', auth, async (req, res) => {
 });
 
 app.get('/api/money/trial-balance', auth, async (req, res) => {
-  const balances = await getAccountBalances();
-  const accounts = Object.values(balances).map(b => ({
-    account: b.account, type: b.type,
-    debit: b.normal === 'debit' ? b.balance : 0,
-    credit: b.normal === 'credit' ? b.balance : 0
+  const b = await getAccountBalances();
+  const accounts = Object.values(b).map(x => ({
+    account: x.account, type: x.type,
+    debit: x.normal === 'debit' ? x.balance : 0,
+    credit: x.normal === 'credit' ? x.balance : 0
   }));
   const td = accounts.reduce((s, a) => s + a.debit, 0);
   const tc = accounts.reduce((s, a) => s + a.credit, 0);
   res.json({
-    accounts,
-    totalDebit: Math.round(td * 100) / 100,
+    accounts, totalDebit: Math.round(td * 100) / 100,
     totalCredit: Math.round(tc * 100) / 100,
     balanced: Math.abs(td - tc) < 0.01
   });
@@ -846,13 +910,12 @@ app.get('/api/money/pnl', auth, async (req, res) => {
   let expenses = 0;
   Object.values(b).forEach(x => { if (x.type === 'expense') expenses += x.balance; });
   const grossProfit = sales - cogs;
-  const netProfit = grossProfit - expenses;
   res.json({
     sales: Math.round(sales * 100) / 100,
     cogs: Math.round(cogs * 100) / 100,
     grossProfit: Math.round(grossProfit * 100) / 100,
     expenses: Math.round(expenses * 100) / 100,
-    netProfit: Math.round(netProfit * 100) / 100,
+    netProfit: Math.round((grossProfit - expenses) * 100) / 100,
     inventory: Math.round(inventory * 100) / 100
   });
 });
@@ -891,150 +954,117 @@ app.post('/api/money/migrate-accounts', auth, async (req, res) => {
   res.json({ ok: true, updated });
 });
 
-// ============ REPORTS ============
+// ============================================================
+// REPORTS
+// ============================================================
 app.get('/api/reports/sales', auth, async (req, res) => {
-  try {
-    const { from, to, groupBy } = req.query;
-    const match = {};
-    if (from || to) {
-      match.createdAt = {};
-      if (from) match.createdAt.$gte = new Date(from);
-      if (to) match.createdAt.$lte = new Date(to + 'T23:59:59');
-    }
-    const fmt = groupBy === 'month' ? '%Y-%m' : '%Y-%m-%d';
-    const data = await Invoice.aggregate([
-      { $match: match },
-      { $group: {
-        _id: { $dateToString: { format: fmt, date: '$createdAt' } },
-        count: { $sum: 1 },
-        sales: { $sum: '$total' },
-        cogs: { $sum: '$totalCost' },
-        profit: { $sum: '$profit' },
-        paid: { $sum: '$paid' },
-        balance: { $sum: '$balance' }
-      }},
-      { $sort: { _id: 1 } }
-    ]);
-    const totals = data.reduce((acc, d) => ({
-      count: acc.count + d.count, sales: acc.sales + d.sales,
-      profit: acc.profit + d.profit, paid: acc.paid + d.paid, balance: acc.balance + d.balance
-    }), { count: 0, sales: 0, profit: 0, paid: 0, balance: 0 });
-    res.json({ data, totals });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const { from, to, groupBy } = req.query;
+  const match = {};
+  if (from || to) {
+    match.createdAt = {};
+    if (from) match.createdAt.$gte = new Date(from);
+    if (to) match.createdAt.$lte = new Date(to + 'T23:59:59');
+  }
+  const fmt = groupBy === 'month' ? '%Y-%m' : '%Y-%m-%d';
+  const data = await Invoice.aggregate([
+    { $match: match },
+    { $group: {
+      _id: { $dateToString: { format: fmt, date: '$createdAt' } },
+      count: { $sum: 1 }, sales: { $sum: '$total' },
+      cogs: { $sum: '$totalCost' }, profit: { $sum: '$profit' },
+      paid: { $sum: '$paid' }, balance: { $sum: '$balance' }
+    }},
+    { $sort: { _id: 1 } }
+  ]);
+  const totals = data.reduce((acc, d) => ({
+    count: acc.count + d.count, sales: acc.sales + d.sales,
+    profit: acc.profit + d.profit, paid: acc.paid + d.paid, balance: acc.balance + d.balance
+  }), { count: 0, sales: 0, profit: 0, paid: 0, balance: 0 });
+  res.json({ data, totals });
 });
 
 app.get('/api/reports/items', auth, async (req, res) => {
-  try {
-    const { from, to } = req.query;
-    const match = {};
-    if (from || to) {
-      match.createdAt = {};
-      if (from) match.createdAt.$gte = new Date(from);
-      if (to) match.createdAt.$lte = new Date(to + 'T23:59:59');
-    }
-    const data = await Invoice.aggregate([
-      { $match: match },
-      { $unwind: '$items' },
-      { $group: {
-        _id: '$items.item_name',
-        qty: { $sum: '$items.qty' },
-        revenue: { $sum: '$items.total' },
-        cost: { $sum: { $multiply: ['$items.cost', '$items.qty'] } }
-      }},
-      { $addFields: { profit: { $subtract: ['$revenue', '$cost'] } } },
-      { $sort: { revenue: -1 } }
-    ]);
-    res.json(data);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const data = await Invoice.aggregate([
+    { $unwind: '$items' },
+    { $group: {
+      _id: '$items.item_name', qty: { $sum: '$items.qty' },
+      revenue: { $sum: '$items.total' },
+      cost: { $sum: { $multiply: ['$items.cost', '$items.qty'] } }
+    }},
+    { $addFields: { profit: { $subtract: ['$revenue', '$cost'] } } },
+    { $sort: { revenue: -1 } }
+  ]);
+  res.json(data);
 });
 
 app.get('/api/reports/customers', auth, async (req, res) => {
-  try {
-    const data = await Invoice.aggregate([
-      { $match: { customer_id: { $exists: true, $ne: null } } },
-      { $group: {
-        _id: '$customer_id',
-        customer_name: { $first: '$customer_name' },
-        orders: { $sum: 1 },
-        total: { $sum: '$total' },
-        paid: { $sum: '$paid' },
-        balance: { $sum: '$balance' }
-      }},
-      { $sort: { total: -1 } },
-      { $limit: 100 }
-    ]);
-    res.json(data);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const data = await Invoice.aggregate([
+    { $match: { customer_id: { $exists: true, $ne: null } } },
+    { $group: {
+      _id: '$customer_id', customer_name: { $first: '$customer_name' },
+      orders: { $sum: 1 }, total: { $sum: '$total' },
+      paid: { $sum: '$paid' }, balance: { $sum: '$balance' }
+    }},
+    { $sort: { total: -1 } }, { $limit: 100 }
+  ]);
+  res.json(data);
 });
 
 app.get('/api/reports/categories', auth, async (req, res) => {
-  try {
-    const items = await Item.find();
-    const itemMap = {};
-    items.forEach(i => itemMap[i.name] = i.category || 'Uncategorized');
-
-    const data = await Invoice.aggregate([
-      { $unwind: '$items' },
-      { $group: {
-        _id: '$items.item_name',
-        qty: { $sum: '$items.qty' },
-        revenue: { $sum: '$items.total' }
-      }}
-    ]);
-
-    const byCategory = {};
-    data.forEach(d => {
-      const cat = itemMap[d._id] || 'Uncategorized';
-      if (!byCategory[cat]) byCategory[cat] = { category: cat, qty: 0, revenue: 0 };
-      byCategory[cat].qty += d.qty;
-      byCategory[cat].revenue += d.revenue;
-    });
-    res.json(Object.values(byCategory).sort((a, b) => b.revenue - a.revenue));
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const items = await Item.find();
+  const itemMap = {};
+  items.forEach(i => itemMap[i.name] = i.category || 'Uncategorized');
+  const data = await Invoice.aggregate([
+    { $unwind: '$items' },
+    { $group: { _id: '$items.item_name', qty: { $sum: '$items.qty' }, revenue: { $sum: '$items.total' } } }
+  ]);
+  const byCat = {};
+  data.forEach(d => {
+    const cat = itemMap[d._id] || 'Uncategorized';
+    if (!byCat[cat]) byCat[cat] = { category: cat, qty: 0, revenue: 0 };
+    byCat[cat].qty += d.qty;
+    byCat[cat].revenue += d.revenue;
+  });
+  res.json(Object.values(byCat).sort((a, b) => b.revenue - a.revenue));
 });
 
 app.get('/api/reports/stock', auth, async (req, res) => {
-  try {
-    const items = await Item.find().sort({ stock: 1 });
-    const totalValue = items.reduce((s, i) => s + (i.stock * (i.cost || 0)), 0);
-    const lowStock = items.filter(i => i.stock <= (i.lowStockThreshold || 5));
-    res.json({ items, totalValue, lowStockCount: lowStock.length, totalItems: items.length });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const items = await Item.find().sort({ stock: 1 });
+  const totalValue = items.reduce((s, i) => s + (i.stock * (i.cost || 0)), 0);
+  const lowStock = items.filter(i => i.stock <= (i.lowStockThreshold || 5));
+  res.json({ items, totalValue, lowStockCount: lowStock.length, totalItems: items.length });
 });
 
-// ============ BACKUP / RESTORE ============
+// ============================================================
+// BACKUP
+// ============================================================
 app.get('/api/backup/export', auth, async (req, res) => {
-  try {
-    const data = {
-      exported_at: new Date().toISOString(),
-      version: '4.0',
-      data: {
-        items: await Item.find().lean(),
-        customers: await Customer.find().lean(),
-        suppliers: await Supplier.find().lean(),
-        areas: await Area.find().lean(),
-        customOrders: await CustomOrder.find().lean(),
-        purchases: await Purchase.find().lean(),
-        invoices: await Invoice.find().lean(),
-        expenses: await Expense.find().lean(),
-        journal: await Journal.find().lean(),
-        settings: await Setting.find().lean(),
-        counters: await Counter.find().lean()
-      }
-    };
-    res.setHeader('Content-Type', 'application/json');
-    res.setHeader('Content-Disposition', `attachment; filename="nimnex-backup-${new Date().toISOString().split('T')[0]}.json"`);
-    res.json(data);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const data = {
+    exported_at: new Date().toISOString(),
+    version: '4.1',
+    data: {
+      items: await Item.find().lean(),
+      customers: await Customer.find().lean(),
+      suppliers: await Supplier.find().lean(),
+      areas: await Area.find().lean(),
+      customOrders: await CustomOrder.find().lean(),
+      purchases: await Purchase.find().lean(),
+      invoices: await Invoice.find().lean(),
+      expenses: await Expense.find().lean(),
+      journal: await Journal.find().lean(),
+      settings: await Setting.find().lean(),
+      counters: await Counter.find().lean()
+    }
+  };
+  res.setHeader('Content-Disposition', `attachment; filename="nimnex-backup-${new Date().toISOString().split('T')[0]}.json"`);
+  res.json(data);
 });
 
-app.post('/api/backup/restore', auth, express.json({ limit: '50mb' }), async (req, res) => {
+app.post('/api/backup/restore', auth, async (req, res) => {
   try {
     const { data, mode } = req.body;
     if (!data) return res.status(400).json({ error: 'No data' });
-
     if (mode === 'replace') {
-      // Delete everything
       await Promise.all([
         Item.deleteMany({}), Customer.deleteMany({}), Supplier.deleteMany({}),
         Area.deleteMany({}), CustomOrder.deleteMany({}), Purchase.deleteMany({}),
@@ -1042,112 +1072,112 @@ app.post('/api/backup/restore', auth, express.json({ limit: '50mb' }), async (re
         Setting.deleteMany({}), Counter.deleteMany({})
       ]);
     }
-
     const counts = {};
-    const collections = {
+    const colls = {
       items: Item, customers: Customer, suppliers: Supplier, areas: Area,
       customOrders: CustomOrder, purchases: Purchase, invoices: Invoice,
       expenses: Expense, journal: Journal, settings: Setting, counters: Counter
     };
-
-    for (const [key, Model] of Object.entries(collections)) {
-      if (!data[key] || !data[key].length) { counts[key] = 0; continue; }
-      const docs = data[key].map(d => {
-        const copy = { ...d };
-        if (copy._id) copy._id = copy._id;
-        return copy;
-      });
+    for (const [key, Model] of Object.entries(colls)) {
+      if (!data[key]?.length) { counts[key] = 0; continue; }
       try {
-        await Model.insertMany(docs, { ordered: false });
-        counts[key] = docs.length;
+        await Model.insertMany(data[key], { ordered: false });
+        counts[key] = data[key].length;
       } catch (e) {
-        counts[key] = 'partial (' + (e.insertedDocs?.length || 0) + ')';
+        counts[key] = 'partial';
       }
     }
-
     res.json({ ok: true, counts });
-  } catch (e) {
-    console.error('Restore error:', e);
-    res.status(500).json({ error: e.message });
-  }
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ============ STATS ============
+// ============================================================
+// STATS + REFRESH
+// ============================================================
 app.get('/api/stats', auth, async (req, res) => {
-  try {
-    const [invCount, salesAgg, balAgg, lowStock, cogsAgg, profitAgg, expAgg, pendingDel, supCount, custCount] =
-      await Promise.all([
-        Invoice.countDocuments(),
-        Invoice.aggregate([{ $group: { _id: null, t: { $sum: '$total' } } }]),
-        Invoice.aggregate([{ $group: { _id: null, b: { $sum: '$balance' } } }]),
-        Item.countDocuments({ stock: { $lte: 5 } }),
-        Invoice.aggregate([{ $group: { _id: null, c: { $sum: '$totalCost' } } }]),
-        Invoice.aggregate([{ $group: { _id: null, p: { $sum: '$profit' } } }]),
-        Expense.aggregate([{ $group: { _id: null, e: { $sum: '$amount' } } }]),
-        Invoice.countDocuments({ needsDelivery: true, delivery_status: { $in: ['pending', 'out_for_delivery'] } }),
-        Supplier.countDocuments(),
-        Customer.countDocuments()
-      ]);
-    const total_sales = salesAgg[0]?.t || 0;
-    const total_cogs = cogsAgg[0]?.c || 0;
-    const gross_profit = profitAgg[0]?.p || 0;
-    const total_expenses = expAgg[0]?.e || 0;
-    res.json({
-      total_invoices: invCount, total_sales,
-      total_balance: balAgg[0]?.b || 0, low_stock: lowStock,
-      total_cogs, gross_profit, total_expenses,
-      net_profit: gross_profit - total_expenses,
-      pending_delivery: pendingDel,
-      supplier_count: supCount, customer_count: custCount
-    });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const [invCount, salesAgg, balAgg, lowStock, cogsAgg, profitAgg, expAgg, pendingDel, supCount, custCount] =
+    await Promise.all([
+      Invoice.countDocuments(),
+      Invoice.aggregate([{ $group: { _id: null, t: { $sum: '$total' } } }]),
+      Invoice.aggregate([{ $group: { _id: null, b: { $sum: '$balance' } } }]),
+      Item.countDocuments({ stock: { $lte: 5 } }),
+      Invoice.aggregate([{ $group: { _id: null, c: { $sum: '$totalCost' } } }]),
+      Invoice.aggregate([{ $group: { _id: null, p: { $sum: '$profit' } } }]),
+      Expense.aggregate([{ $group: { _id: null, e: { $sum: '$amount' } } }]),
+      Invoice.countDocuments({ needsDelivery: true, delivery_status: { $in: ['pending', 'out_for_delivery'] } }),
+      Supplier.countDocuments(),
+      Customer.countDocuments()
+    ]);
+  const ts = salesAgg[0]?.t || 0;
+  const gp = profitAgg[0]?.p || 0;
+  const te = expAgg[0]?.e || 0;
+  res.json({
+    total_invoices: invCount, total_sales: ts,
+    total_balance: balAgg[0]?.b || 0, low_stock: lowStock,
+    total_cogs: cogsAgg[0]?.c || 0, gross_profit: gp,
+    total_expenses: te, net_profit: gp - te,
+    pending_delivery: pendingDel,
+    supplier_count: supCount, customer_count: custCount
+  });
 });
 
-// ============ REFRESH ALL ============
+app.get('/api/reports/daily-profit', auth, async (req, res) => {
+  const since = new Date(); since.setDate(since.getDate() - 30);
+  const data = await Invoice.aggregate([
+    { $match: { createdAt: { $gte: since } } },
+    { $group: {
+      _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
+      sales: { $sum: '$total' }, cogs: { $sum: '$totalCost' }, profit: { $sum: '$profit' }
+    }},
+    { $sort: { _id: 1 } }
+  ]);
+  res.json(data);
+});
+
 app.get('/api/refresh-all', auth, async (req, res) => {
-  try {
-    const [stats, invoices, items, customers, suppliers, areas, customOrders, purchases, expenses, journal] =
-      await Promise.all([
-        (async () => {
-          const [invCount, salesAgg, balAgg, lowStock, cogsAgg, profitAgg, expAgg, pendingDel] =
-            await Promise.all([
-              Invoice.countDocuments(),
-              Invoice.aggregate([{ $group: { _id: null, t: { $sum: '$total' } } }]),
-              Invoice.aggregate([{ $group: { _id: null, b: { $sum: '$balance' } } }]),
-              Item.countDocuments({ stock: { $lte: 5 } }),
-              Invoice.aggregate([{ $group: { _id: null, c: { $sum: '$totalCost' } } }]),
-              Invoice.aggregate([{ $group: { _id: null, p: { $sum: '$profit' } } }]),
-              Expense.aggregate([{ $group: { _id: null, e: { $sum: '$amount' } } }]),
-              Invoice.countDocuments({ needsDelivery: true, delivery_status: { $in: ['pending', 'out_for_delivery'] } })
-            ]);
-          const ts = salesAgg[0]?.t || 0;
-          const gp = profitAgg[0]?.p || 0;
-          const te = expAgg[0]?.e || 0;
-          return {
-            total_invoices: invCount, total_sales: ts,
-            total_balance: balAgg[0]?.b || 0, low_stock: lowStock,
-            total_cogs: cogsAgg[0]?.c || 0, gross_profit: gp,
-            total_expenses: te, net_profit: gp - te,
-            pending_delivery: pendingDel,
-            supplier_count: await Supplier.countDocuments(),
-            customer_count: await Customer.countDocuments()
-          };
-        })(),
-        Invoice.find().sort({ createdAt: -1 }).limit(500),
-        Item.find().sort({ createdAt: -1 }).populate('supplier', 'name phone'),
-        Customer.find().sort({ createdAt: -1 }),
-        Supplier.find().sort({ createdAt: -1 }),
-        Area.find().sort({ name: 1 }),
-        CustomOrder.find().sort({ createdAt: -1 }),
-        Purchase.find().sort({ createdAt: -1 }),
-        Expense.find().sort({ createdAt: -1 }),
-        Journal.find().sort({ createdAt: -1 }).limit(500)
-      ]);
-    res.json({ stats, invoices, items, customers, suppliers, areas, customOrders, purchases, expenses, journal });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const [stats, invoices, items, customers, suppliers, areas, customOrders, purchases, expenses, journal] =
+    await Promise.all([
+      (async () => {
+        const [invCount, salesAgg, balAgg, lowStock, cogsAgg, profitAgg, expAgg, pendingDel] =
+          await Promise.all([
+            Invoice.countDocuments(),
+            Invoice.aggregate([{ $group: { _id: null, t: { $sum: '$total' } } }]),
+            Invoice.aggregate([{ $group: { _id: null, b: { $sum: '$balance' } } }]),
+            Item.countDocuments({ stock: { $lte: 5 } }),
+            Invoice.aggregate([{ $group: { _id: null, c: { $sum: '$totalCost' } } }]),
+            Invoice.aggregate([{ $group: { _id: null, p: { $sum: '$profit' } } }]),
+            Expense.aggregate([{ $group: { _id: null, e: { $sum: '$amount' } } }]),
+            Invoice.countDocuments({ needsDelivery: true, delivery_status: { $in: ['pending', 'out_for_delivery'] } })
+          ]);
+        const ts = salesAgg[0]?.t || 0;
+        const gp = profitAgg[0]?.p || 0;
+        const te = expAgg[0]?.e || 0;
+        return {
+          total_invoices: invCount, total_sales: ts,
+          total_balance: balAgg[0]?.b || 0, low_stock: lowStock,
+          total_cogs: cogsAgg[0]?.c || 0, gross_profit: gp,
+          total_expenses: te, net_profit: gp - te,
+          pending_delivery: pendingDel,
+          supplier_count: await Supplier.countDocuments(),
+          customer_count: await Customer.countDocuments()
+        };
+      })(),
+      Invoice.find().sort({ createdAt: -1 }).limit(500),
+      Item.find().sort({ createdAt: -1 }).populate('supplier', 'name phone'),
+      Customer.find().sort({ createdAt: -1 }),
+      Supplier.find().sort({ createdAt: -1 }),
+      Area.find().sort({ name: 1 }),
+      CustomOrder.find().sort({ createdAt: -1 }),
+      Purchase.find().sort({ createdAt: -1 }),
+      Expense.find().sort({ createdAt: -1 }),
+      Journal.find().sort({ createdAt: -1 }).limit(500)
+    ]);
+  res.json({ stats, invoices, items, customers, suppliers, areas, customOrders, purchases, expenses, journal });
 });
 
-// ============ SETTINGS / LOGO ============
+// ============================================================
+// SETTINGS
+// ============================================================
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, 'uploads/'),
   filename: (req, file, cb) => cb(null, 'logo' + path.extname(file.originalname))
@@ -1195,11 +1225,13 @@ app.get('/api/health', (req, res) => {
   res.json({ ok: true, db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected' });
 });
 
-// ============ START ============
+// ============================================================
+// START
+// ============================================================
 connectDB().then(() => {
   app.listen(PORT, () => {
     console.log('==========================================');
-    console.log(`✅ NIMNEX POS v4.0 running on port ${PORT}`);
+    console.log(`✅ NIMNEX POS v4.1 running on port ${PORT}`);
     console.log('==========================================');
   });
 });
