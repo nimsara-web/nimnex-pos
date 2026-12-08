@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Barcode Labels</title>
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',Arial,sans-serif}
+body{background:#f0f0f0;padding:20px;color:#333}
+.controls{max-width:900px;margin:0 auto 20px;background:#fff;padding:20px;border-radius:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.controls label{font-weight:bold;font-size:14px}
+.controls input,.controls select{padding:10px;border:1px solid #ccc;border-radius:6px;font-size:14px}
+.controls button{padding:10px 20px;background:#0a0a0a;color:#d4af37;border:none;border-radius:6px;cursor:pointer;font-weight:bold}
+.labels{max-width:900px;margin:0 auto;display:grid;gap:4px}
+.label-item{background:#fff;padding:6px;border:1px dashed #ccc;text-align:center;page-break-inside:avoid}
+.label-item .lname{font-size:10px;font-weight:bold;margin-bottom:2px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.label-item .lcode{font-size:9px;margin-top:2px;color:#666}
+.label-item svg{max-width:100%;height:auto}
+.label-item .price{font-size:11px;font-weight:bold;margin-top:2px}
+@media print{
+  body{background:#fff;padding:0}
+  .controls{display:none}
+  .labels{grid-template-columns:repeat(4,1fr)}
+  .label-item{border:1px solid #ddd}
+  @page{margin:5mm}
+}
+</style>
+</head>
+<body>
+
+<div class="controls">
+  <label>Item:</label>
+  <select id="itemSelect" style="flex:1;min-width:200px"></select>
+  <label>Copies:</label>
+  <input type="number" id="copies" value="10" min="1" max="100" style="width:80px">
+  <label>Columns:</label>
+  <select id="cols">
+    <option value="2">2</option>
+    <option value="3">3</option>
+    <option value="4" selected>4</option>
+    <option value="5">5</option>
+  </select>
+  <button onclick="generate()">Generate</button>
+  <button onclick="window.print()">🖨 Print</button>
+  <button onclick="window.close()">✕ Close</button>
+</div>
+
+<div class="labels" id="labels" style="grid-template-columns:repeat(4,1fr)"></div>
+
+<script>
+const token = localStorage.getItem('token');
+if (!token) location.href = '/';
+const H = { 'Authorization': 'Bearer ' + token };
+
+let items = [];
+
+async function loadItems() {
+  const r = await fetch('/api/items', { headers: H });
+  items = await r.json();
+  const sel = document.getElementById('itemSelect');
+  sel.innerHTML = items.map(i =>
+    `<option value="${i._id}">${i.name} (${i.code || i.barcode || '-'})</option>`
+  ).join('');
+}
+
+function generate() {
+  const itemId = document.getElementById('itemSelect').value;
+  const copies = parseInt(document.getElementById('copies').value) || 1;
+  const cols = document.getElementById('cols').value;
+
+  const item = items.find(i => i._id === itemId);
+  if (!item) return;
+
+  const labels = document.getElementById('labels');
+  labels.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+  labels.innerHTML = '';
+
+  const barcodeValue = item.barcode || item.code || item._id;
+
+  for (let i = 0; i < copies; i++) {
+    const div = document.createElement('div');
+    div.className = 'label-item';
+    div.innerHTML = `
+      <div class="lname">${item.name}</div>
+      <svg class="barcode"></svg>
+      <div class="lcode">${barcodeValue}</div>
+      ${item.price > 0 ? `<div class="price">Rs ${Number(item.price).toLocaleString()}</div>` : ''}
+    `;
+    labels.appendChild(div);
+
+    const svg = div.querySelector('.barcode');
+    try {
+      JsBarcode(svg, barcodeValue, {
+        format: 'CODE128',
+        width: 1.5,
+        height: 40,
+        displayValue: false,
+        margin: 2
+      });
+    } catch (e) {
+      svg.outerHTML = `<div style="font-size:10px;color:#999">Invalid barcode</div>`;
+    }
+  }
+}
+
+loadItems();
+</script>
+</body>
+</html>
