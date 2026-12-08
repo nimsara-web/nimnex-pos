@@ -1,5 +1,5 @@
 // ============================================================
-// NIMNEX POS v3.1 — Dashboard JS
+// NIMNEX POS v3.2 — Dashboard JS
 // ============================================================
 const token = localStorage.getItem('token');
 if (!token) location.href = '/';
@@ -7,7 +7,6 @@ const API = '/api';
 const H = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token };
 const HA = { 'Authorization': 'Bearer ' + token };
 
-// Cache
 let DATA = {
   stats: null, invoices: [], items: [], customers: [],
   suppliers: [], purchases: [], expenses: [], journal: []
@@ -107,6 +106,7 @@ function renderDashboard(s, inv) {
     <tr><td>${i.invoice_no}</td><td>${i.customer_name || '-'}</td>
     <td>${fmt(i.total)}</td><td style="color:var(--gold)">${fmt(i.profit)}</td>
     <td>${fmt(i.balance)}</td>
+    <td>${i.needsDelivery ? '<span class="badge badge-delivered">🚚</span>' : '<span style="color:#666">—</span>'}</td>
     <td><span class="badge badge-${i.status}">${i.status}</span></td></tr>`).join('');
   loadProfitChart();
 }
@@ -492,7 +492,7 @@ async function deletePurchase(id, no) {
 }
 
 // ============================================================
-// NEW BILL
+// NEW BILL (with item-level delivery)
 // ============================================================
 async function prepareNewBill() {
   await refreshAll(true);
@@ -508,12 +508,22 @@ async function prepareNewBill() {
     billItems = [];
     document.getElementById('billTitle').textContent = 'Create New Invoice';
     document.getElementById('cancelEditBtn').style.display = 'none';
+    document.getElementById('b_needs_delivery').value = 'no';
+    document.getElementById('itemNeedsDelivery').checked = false;
   } else {
     document.getElementById('billTitle').textContent = 'Edit Invoice';
     document.getElementById('cancelEditBtn').style.display = 'block';
   }
+  onDeliveryToggle();
   renderBillItems();
   onItemSelect();
+}
+
+function onDeliveryToggle() {
+  const yes = document.getElementById('b_needs_delivery').value === 'yes';
+  const addr = document.getElementById('b_daddr');
+  addr.style.opacity = yes ? '1' : '0.5';
+  addr.placeholder = yes ? 'Delivery address' : 'Not required';
 }
 
 function onCustomerSelect() {
@@ -545,6 +555,7 @@ function addItem() {
   const item = itemsCache.find(i => i._id === id);
   if (!item) return;
   const qty = parseInt(document.getElementById('itemQty').value) || 1;
+  const needsDelivery = document.getElementById('itemNeedsDelivery').checked;
 
   let variantId, size = '', color = '';
   if (item.hasVariants) {
@@ -557,13 +568,19 @@ function addItem() {
     if (item.stock < qty) return alert('Not enough stock');
   }
 
-  const existing = billItems.find(b => b.id === id && b.variantId === variantId);
+  const existing = billItems.find(b => b.id === id && b.variantId === variantId && b.needsDelivery === needsDelivery);
   if (existing) existing.qty += qty;
   else billItems.push({
     id: item._id, name: item.name, price: item.price,
     cost: item.cost || 0, qty,
-    variantId, size, color
+    variantId, size, color,
+    needsDelivery
   });
+
+  // Auto-set invoice-level delivery if any item needs delivery
+  if (needsDelivery) document.getElementById('b_needs_delivery').value = 'yes';
+  onDeliveryToggle();
+  document.getElementById('itemNeedsDelivery').checked = false;
   renderBillItems();
 }
 
@@ -571,9 +588,16 @@ function removeBillItem(i) { billItems.splice(i, 1); renderBillItems(); }
 
 function renderBillItems() {
   document.getElementById('billItems').innerHTML = billItems.map((b, i) => `
-    <tr><td>${b.name}</td><td>${b.size || '-'}</td><td>${b.color || '-'}</td>
-    <td>${b.qty}</td><td>${fmt(b.price)}</td><td>${fmt(b.price * b.qty)}</td>
-    <td><button class="btn btn-sm btn-danger" onclick="removeBillItem(${i})">✕</button></td></tr>`).join('');
+    <tr>
+      <td>${b.name}</td>
+      <td>${b.size || '-'}</td>
+      <td>${b.color || '-'}</td>
+      <td>${b.qty}</td>
+      <td>${fmt(b.price)}</td>
+      <td>${b.needsDelivery ? '<span class="badge badge-delivered">🚚 Yes</span>' : '<span class="badge badge-pending">Pickup</span>'}</td>
+      <td>${fmt(b.price * b.qty)}</td>
+      <td><button class="btn btn-sm btn-danger" onclick="removeBillItem(${i})">✕</button></td>
+    </tr>`).join('');
   updateTotals();
 }
 
@@ -615,12 +639,16 @@ async function saveInvoice(printAfter) {
            (parseFloat(document.getElementById('b_discount').value) || 0);
   }
 
+  const needsDelivery = document.getElementById('b_needs_delivery').value === 'yes' ||
+                        billItems.some(b => b.needsDelivery);
+
   const data = {
     customer_id: document.getElementById('customerSelect').value || null,
     customer_name: document.getElementById('b_cname').value || 'Walk-in Customer',
     customer_phone: document.getElementById('b_cphone').value,
     customer_address: document.getElementById('b_caddr').value,
     delivery_address: document.getElementById('b_daddr').value,
+    needsDelivery,
     items: billItems,
     discount: parseFloat(document.getElementById('b_discount').value) || 0,
     paid, payment_method: document.getElementById('b_pmethod').value,
@@ -642,7 +670,10 @@ async function saveInvoice(printAfter) {
     document.getElementById('cancelEditBtn').style.display = 'none';
     document.getElementById('billTitle').textContent = 'Create New Invoice';
   } else {
-    alert('✅ Invoice ' + res.invoice_no + '\nProfit: ' + fmt(res.profit));
+    const deliveryMsg = res.needsDelivery
+      ? '\n🚚 Delivery tracking එකට එකතු වුනා'
+      : '\n✅ Pickup — Delivery tracking එකට එකතු වුනේ නෑ';
+    alert('✅ Invoice ' + res.invoice_no + '\nProfit: ' + fmt(res.profit) + deliveryMsg);
     if (printAfter || confirm('Open invoice for printing?')) {
       window.open('/invoice.html?id=' + res.id, '_blank');
     }
@@ -651,6 +682,8 @@ async function saveInvoice(printAfter) {
   document.getElementById('b_paid').value = 0;
   document.getElementById('b_discount').value = 0;
   document.getElementById('b_notes').value = '';
+  document.getElementById('b_needs_delivery').value = 'no';
+  document.getElementById('itemNeedsDelivery').checked = false;
 }
 
 function cancelEdit() {
@@ -664,7 +697,7 @@ function cancelEdit() {
 // ============================================================
 function renderInvoices(inv) {
   if (!inv.length) {
-    document.getElementById('invTable').innerHTML = '<tr><td colspan="9"><div class="empty"><div class="icon">📄</div>No invoices</div></td></tr>';
+    document.getElementById('invTable').innerHTML = '<tr><td colspan="10"><div class="empty"><div class="icon">📄</div>No invoices</div></td></tr>';
     return;
   }
   document.getElementById('invTable').innerHTML = inv.map(i => `
@@ -672,6 +705,7 @@ function renderInvoices(inv) {
       <td>${i.invoice_no}</td>
       <td>${i.customer_name || '-'}</td>
       <td>${i.payment_type || '-'}</td>
+      <td>${i.needsDelivery ? '<span class="badge badge-delivered">🚚</span>' : '<span style="color:#666">—</span>'}</td>
       <td>${fmt(i.total)}</td>
       <td>${fmt(i.paid)}</td>
       <td>${fmt(i.balance)}</td>
@@ -702,15 +736,17 @@ async function editInvoice(id) {
     document.getElementById('b_pmethod').value = inv.payment_method || 'cash';
     document.getElementById('b_ptype').value = inv.payment_type || 'pay_now';
     document.getElementById('b_notes').value = inv.notes || '';
+    document.getElementById('b_needs_delivery').value = inv.needsDelivery ? 'yes' : 'no';
+    onDeliveryToggle();
     billItems = (inv.items || []).map(it => ({
       id: it.item_id, name: it.item_name,
       price: it.price, cost: it.cost || 0, qty: it.qty,
-      variantId: it.variantId, size: it.size || '', color: it.color || ''
+      variantId: it.variantId, size: it.size || '', color: it.color || '',
+      needsDelivery: it.needsDelivery === true
     }));
     renderBillItems();
     document.getElementById('billTitle').textContent = 'Edit Invoice ' + inv.invoice_no;
     document.getElementById('cancelEditBtn').style.display = 'block';
-    // Switch page
     currentPage = 'newbill';
     document.querySelectorAll('[id^="page-"]').forEach(p => p.style.display = 'none');
     document.getElementById('page-newbill').style.display = 'block';
@@ -741,27 +777,45 @@ async function settlePayment(id, balance) {
 }
 
 // ============================================================
-// DELIVERY
+// DELIVERY (only delivery-required invoices)
 // ============================================================
 function renderDelivery(inv) {
-  document.getElementById('delTable').innerHTML = inv.map(i => `
+  const deliveries = inv.filter(i => i.needsDelivery);
+
+  if (!deliveries.length) {
+    document.getElementById('delTable').innerHTML =
+      '<tr><td colspan="6"><div class="empty"><div class="icon">🚚</div>No delivery-required invoices</div></td></tr>';
+    return;
+  }
+
+  const statusColors = {
+    pending: 'pending',
+    out_for_delivery: 'delivered',
+    delivered: 'paid'
+  };
+
+  document.getElementById('delTable').innerHTML = deliveries.map(i => `
     <tr>
       <td>${i.invoice_no}</td>
       <td>${i.customer_name || '-'}</td>
       <td>${i.delivery_address || '-'}</td>
       <td>${i.payment_type || '-'} (${fmt(i.balance)} due)</td>
-      <td><span class="badge badge-${i.delivery_status === 'delivered' ? 'delivered' : 'pending'}">${i.delivery_status}</span></td>
+      <td><span class="badge badge-${statusColors[i.delivery_status] || 'pending'}">${(i.delivery_status || 'pending').replace(/_/g, ' ')}</span></td>
       <td><select onchange="updateDelivery('${i._id}', this.value)">
-        <option ${i.delivery_status === 'pending' ? 'selected' : ''}>pending</option>
-        <option ${i.delivery_status === 'delivered' ? 'selected' : ''}>delivered</option>
+        <option value="pending" ${i.delivery_status === 'pending' ? 'selected' : ''}>⏳ Pending</option>
+        <option value="out_for_delivery" ${i.delivery_status === 'out_for_delivery' ? 'selected' : ''}>🚚 Out for Delivery</option>
+        <option value="delivered" ${i.delivery_status === 'delivered' ? 'selected' : ''}>✅ Delivered</option>
       </select></td>
     </tr>`).join('');
 }
 
 async function updateDelivery(id, val) {
-  await fetch(API + '/invoices/' + id + '/delivery', { method: 'PUT', headers: H, body: JSON.stringify({ delivery_status: val }) });
-  toast('✅ Updated');
-  refreshAll(true);
+  const r = await fetch(API + '/invoices/' + id + '/delivery', {
+    method: 'PUT', headers: H, body: JSON.stringify({ delivery_status: val })
+  });
+  const d = await r.json();
+  if (d.ok) { toast('✅ Updated'); refreshAll(true); }
+  else toast('❌ ' + d.error, 'error');
 }
 
 // ============================================================
