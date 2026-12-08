@@ -7,7 +7,7 @@ const userSchema = new mongoose.Schema({
   role: { type: String, default: 'admin' }
 }, { timestamps: true });
 
-// ============ ITEM (with variants + barcode) ============
+// ============ ITEM ============
 const variantSchema = new mongoose.Schema({
   size: { type: String, default: '' },
   color: { type: String, default: '' },
@@ -41,7 +41,7 @@ const customerSchema = new mongoose.Schema({
   address: String,
   email: String,
   notes: String,
-  area: String, // delivery area
+  area: String,
   totalSpent: { type: Number, default: 0 },
   totalOrders: { type: Number, default: 0 }
 }, { timestamps: true });
@@ -49,15 +49,12 @@ const customerSchema = new mongoose.Schema({
 // ============ SUPPLIER ============
 const supplierSchema = new mongoose.Schema({
   name: { type: String, required: true },
-  phone: String,
-  address: String,
-  company: String,
-  notes: String,
+  phone: String, address: String, company: String, notes: String,
   totalPaid: { type: Number, default: 0 },
   totalOwed: { type: Number, default: 0 }
 }, { timestamps: true });
 
-// ============ AREA (delivery fee per area) ============
+// ============ AREA ============
 const areaSchema = new mongoose.Schema({
   name: { type: String, required: true, unique: true },
   deliveryFee: { type: Number, default: 0 },
@@ -65,39 +62,23 @@ const areaSchema = new mongoose.Schema({
   active: { type: Boolean, default: true }
 }, { timestamps: true });
 
-// ============ CUSTOM ORDER (T-shirt custom designs) ============
+// ============ CUSTOM ORDER ============
 const customOrderSchema = new mongoose.Schema({
   order_no: { type: String, unique: true, required: true },
   customer_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer' },
-  customer_name: String,
-  customer_phone: String,
-  customer_address: String,
-  // Design details
-  product_type: { type: String, default: 'T-Shirt' }, // T-Shirt, Hoodie, Polo
-  size: String,        // S, M, L, XL
-  color: String,
-  qty: { type: Number, default: 1 },
-  // Measurements
-  chest: String,
-  length: String,
-  shoulder: String,
-  sleeve: String,
-  // Print details
-  print_type: { type: String, default: 'DTF' }, // DTF, Screen, Sublimation, Vinyl
-  print_position: String, // Front, Back, Both, Sleeve
-  design_url: String,       // Base64 or external URL
-  design_notes: String,
-  // Pricing
-  unit_price: { type: Number, default: 0 },
-  total: { type: Number, default: 0 },
-  advance: { type: Number, default: 0 },
-  balance: { type: Number, default: 0 },
-  // Status
-  status: { type: String, default: 'pending' }, // pending, design, approved, printing, ready, delivered
+  customer_name: String, customer_phone: String, customer_address: String,
+  product_type: { type: String, default: 'T-Shirt' },
+  size: String, color: String, qty: { type: Number, default: 1 },
+  chest: String, length: String, shoulder: String, sleeve: String,
+  print_type: { type: String, default: 'DTF' },
+  print_position: String,
+  design_url: String, design_notes: String,
+  unit_price: { type: Number, default: 0 }, total: { type: Number, default: 0 },
+  advance: { type: Number, default: 0 }, balance: { type: Number, default: 0 },
+  status: { type: String, default: 'pending' },
   deadline: Date,
   delivery_status: { type: String, default: 'pending' },
-  delivery_address: String,
-  delivery_area: String,
+  delivery_address: String, delivery_area: String,
   delivery_fee: { type: Number, default: 0 },
   notes: String,
   invoice_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice' }
@@ -105,11 +86,9 @@ const customOrderSchema = new mongoose.Schema({
 
 // ============ PURCHASE ============
 const purchaseItemSchema = new mongoose.Schema({
-  item_id: mongoose.Schema.Types.ObjectId,
-  item_name: String,
+  item_id: mongoose.Schema.Types.ObjectId, item_name: String,
   variantId: mongoose.Schema.Types.ObjectId,
-  size: String, color: String,
-  qty: Number, cost: Number, total: Number
+  size: String, color: String, qty: Number, cost: Number, total: Number
 }, { _id: false });
 
 const purchaseSchema = new mongoose.Schema({
@@ -117,23 +96,17 @@ const purchaseSchema = new mongoose.Schema({
   supplier_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Supplier' },
   supplier_name: String,
   items: [purchaseItemSchema],
-  subtotal: { type: Number, default: 0 },
-  total: { type: Number, default: 0 },
-  paid: { type: Number, default: 0 },
-  balance: { type: Number, default: 0 },
-  payment_method: String,
-  invoice_ref: String,
-  notes: String,
+  subtotal: { type: Number, default: 0 }, total: { type: Number, default: 0 },
+  paid: { type: Number, default: 0 }, balance: { type: Number, default: 0 },
+  payment_method: String, invoice_ref: String, notes: String,
   date: { type: Date, default: Date.now }
 }, { timestamps: true });
 
-// ============ INVOICE ============
+// ============ INVOICE (WITH RECIPIENT + PICKUP) ============
 const invoiceItemSchema = new mongoose.Schema({
-  item_id: mongoose.Schema.Types.ObjectId,
-  item_name: String,
+  item_id: mongoose.Schema.Types.ObjectId, item_name: String,
   variantId: mongoose.Schema.Types.ObjectId,
-  size: String, color: String,
-  qty: Number, price: Number, cost: Number, total: Number,
+  size: String, color: String, qty: Number, price: Number, cost: Number, total: Number,
   needsDelivery: { type: Boolean, default: false }
 }, { _id: false });
 
@@ -157,9 +130,20 @@ const invoiceSchema = new mongoose.Schema({
   payment_type: { type: String, default: 'pay_now' },
   status: { type: String, default: 'pending' },
   needsDelivery: { type: Boolean, default: false },
-  delivery_status: { type: String, default: 'not_required' },
+  delivery_status: { type: String, default: null },
   delivery_address: String,
   delivery_date: Date,
+
+  // ⭐ RECIPIENT DETAILS (delivery කරද්දී ගන්නා කෙනාගේ විස්තර)
+  recipient_name: String,
+  recipient_phone: String,
+  recipient_address: String,
+  recipient_notes: String,
+
+  // ⭐ PICKUP DETAILS (customer pickup location)
+  pickup_location: String,  // Store name/address for pickup
+  pickup_notes: String,     // "Customer will come at 5pm" etc
+
   notes: String
 }, { timestamps: true });
 
@@ -181,14 +165,8 @@ const expenseSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 // ============ SETTINGS ============
-const settingSchema = new mongoose.Schema({
-  key: { type: String, unique: true }, value: String
-});
-
-// ============ COUNTER ============
-const counterSchema = new mongoose.Schema({
-  _id: String, seq: { type: Number, default: 0 }
-});
+const settingSchema = new mongoose.Schema({ key: { type: String, unique: true }, value: String });
+const counterSchema = new mongoose.Schema({ _id: String, seq: { type: Number, default: 0 } });
 
 module.exports = {
   User: mongoose.model('User', userSchema),
