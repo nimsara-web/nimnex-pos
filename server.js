@@ -309,7 +309,7 @@ app.get('/api/areas', auth, async (req, res) => {
 app.post('/api/areas', auth, async (req, res) => {
   try {
     const area = await Area.create(req.body);
-    res.json({ id: area._id, area });
+    res.json({ ok: true, id: area._id, area });
   } catch (e) {
     if (e.code === 11000) return res.status(400).json({ error: 'Area already exists' });
     res.status(400).json({ error: e.message });
@@ -333,9 +333,7 @@ app.patch('/api/areas/:id', auth, async (req, res) => {
     if (req.body.deliveryFee !== undefined) updates.deliveryFee = Number(req.body.deliveryFee) || 0;
     if (req.body.active !== undefined) updates.active = req.body.active === true;
     if (req.body.name !== undefined) updates.name = req.body.name;
-
     if (!Object.keys(updates).length) return res.status(400).json({ error: 'No fields' });
-
     const area = await Area.findByIdAndUpdate(req.params.id, updates, { new: true });
     if (!area) return res.status(404).json({ error: 'Not found' });
     res.json({ ok: true, area });
@@ -572,10 +570,7 @@ app.post('/api/invoices', auth, async (req, res) => {
       createdBy: req.user.username
     });
 
-    res.json({
-      id: invoice._id, invoice_no, profit,
-      needsDelivery: invoiceNeedsDelivery
-    });
+    res.json({ id: invoice._id, invoice_no, profit, needsDelivery: invoiceNeedsDelivery });
   } catch (e) {
     console.error(e);
     res.status(400).json({ error: e.message });
@@ -744,10 +739,7 @@ app.put('/api/invoices/:id/delivery-full', auth, async (req, res) => {
 
     await inv.save();
     res.json({ ok: true, invoice: inv });
-  } catch (e) {
-    console.error('Delivery update:', e);
-    res.status(400).json({ error: e.message });
-  }
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 app.put('/api/invoices/:id/payment', auth, async (req, res) => {
@@ -1120,7 +1112,7 @@ app.get('/api/reports/stock', auth, async (req, res) => {
 app.get('/api/backup/export', auth, async (req, res) => {
   const data = {
     exported_at: new Date().toISOString(),
-    version: '4.3',
+    version: '4.4',
     data: {
       items: await Item.find().lean(),
       customers: await Customer.find().lean(),
@@ -1308,7 +1300,7 @@ app.get('/api/health', (req, res) => {
 connectDB().then(() => {
   app.listen(PORT, () => {
     console.log('==========================================');
-    console.log(`✅ NIMNEX POS v4.3 running on port ${PORT}`);
+    console.log(`✅ NIMNEX POS v4.4 running on port ${PORT}`);
     console.log('==========================================');
   });
 });
