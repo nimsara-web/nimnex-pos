@@ -1,5 +1,5 @@
 // ============================================================
-// NIMNEX POS v3.4 — Dashboard JS
+// NIMNEX POS v3.5 — Dashboard JS
 // ============================================================
 const token = localStorage.getItem('token');
 if (!token) location.href = '/';
@@ -40,6 +40,29 @@ function confirmDelete(msg) {
 document.getElementById('whoami').textContent = '👤 ' + (localStorage.getItem('username') || 'admin');
 
 // ============================================================
+// SIDEBAR LOGO LOAD
+// ============================================================
+async function loadSidebarLogo() {
+  try {
+    const s = await fetch(API + '/settings').then(r => r.json());
+    const img = document.getElementById('logo');
+    const ph = document.getElementById('logoPlaceholder');
+    if (s.logo_url && (s.logo_url.startsWith('data:') || s.logo_url.startsWith('http'))) {
+      img.src = s.logo_url;
+      img.style.display = 'block';
+      if (ph) ph.style.display = 'none';
+      img.onerror = () => {
+        img.style.display = 'none';
+        if (ph) ph.style.display = 'flex';
+      };
+    } else {
+      img.style.display = 'none';
+      if (ph) ph.style.display = 'flex';
+    }
+  } catch (e) { console.error('Sidebar logo:', e); }
+}
+
+// ============================================================
 // GLOBAL REFRESH
 // ============================================================
 async function refreshAll(silent) {
@@ -67,7 +90,6 @@ function renderCurrentPage() {
   else if (currentPage === 'delivery') renderDelivery(DATA.invoices || []);
   else if (currentPage === 'journal') renderJournal(DATA.journal || []);
   else if (currentPage === 'expenses') renderExpenses(DATA.expenses || []);
-  // Money page is loaded separately by loadMoney()
 }
 
 // ============================================================
@@ -829,25 +851,14 @@ async function loadMoney() {
   const balanceEl = document.getElementById('moneyBalances');
   if (balanceEl) balanceEl.innerHTML = '<div class="stat-card"><h4>Loading balances...</h4><div class="val">⏳</div></div>';
 
-  try {
-    await loadMoneyBalances();
-  } catch (e) { console.error('Balances:', e); }
-
-  try {
-    await loadMoneySummary();
-  } catch (e) { console.error('Summary:', e); }
-
-  try {
-    await loadDailyFlow();
-  } catch (e) { console.error('Daily flow:', e); }
+  try { await loadMoneyBalances(); } catch (e) { console.error('Balances:', e); }
+  try { await loadMoneySummary(); } catch (e) { console.error('Summary:', e); }
+  try { await loadDailyFlow(); } catch (e) { console.error('Daily flow:', e); }
 }
 
 async function loadMoneyBalances() {
   const res = await fetch(API + '/money/balances', { headers: H });
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`Balances API ${res.status}: ${txt.substring(0, 100)}`);
-  }
+  if (!res.ok) throw new Error(`Balances API ${res.status}`);
   const b = await res.json();
 
   document.getElementById('moneyBalances').innerHTML = `
@@ -862,10 +873,7 @@ async function loadMoneyBalances() {
 
 async function loadMoneySummary() {
   const res = await fetch(API + '/money/summary?days=30', { headers: H });
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`Summary API ${res.status}: ${txt.substring(0, 100)}`);
-  }
+  if (!res.ok) throw new Error(`Summary API ${res.status}`);
   const s = await res.json();
 
   document.getElementById('moneySummary').innerHTML = `
@@ -893,10 +901,7 @@ async function loadMoneySummary() {
 
 async function loadDailyFlow() {
   const res = await fetch(API + '/money/daily-flow?days=30', { headers: H });
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`Daily flow API ${res.status}: ${txt.substring(0, 100)}`);
-  }
+  if (!res.ok) throw new Error(`Daily flow API ${res.status}`);
   const data = await res.json();
 
   const el = document.getElementById('dailyFlowChart');
@@ -1222,25 +1227,83 @@ async function saveExpense() {
 }
 
 // ============================================================
-// SETTINGS
+// SETTINGS + LOGO
 // ============================================================
 async function loadSettings() {
   const s = await fetch(API + '/settings').then(r => r.json());
   document.getElementById('st_brand').value = s.brand_name || '';
   document.getElementById('st_wa').value = s.whatsapp || '';
-  document.getElementById('logoUrlText').textContent =
-    (s.logo_url || '').startsWith('data:') ? 'Current: Base64 (safe)' : 'Logo: ' + (s.logo_url || 'none');
+
+  const logoUrl = s.logo_url || '';
+  const preview = document.getElementById('logoPreview');
+  const fallback = document.getElementById('logoPreviewFallback');
+
+  if (logoUrl && (logoUrl.startsWith('data:') || logoUrl.startsWith('http'))) {
+    preview.src = logoUrl;
+    preview.style.display = 'block';
+    fallback.style.display = 'none';
+    preview.onerror = () => {
+      preview.style.display = 'none';
+      fallback.style.display = 'block';
+    };
+    document.getElementById('logoUrlText').textContent =
+      logoUrl.startsWith('data:')
+        ? '✅ Logo saved as Base64 (' + (logoUrl.length / 1024).toFixed(1) + 'KB) — Safe from restarts'
+        : '✅ External URL: ' + logoUrl;
+  } else {
+    preview.style.display = 'none';
+    fallback.style.display = 'block';
+    document.getElementById('logoUrlText').textContent =
+      logoUrl ? '⚠️ Old file path (may not load): ' + logoUrl + ' — Please re-upload' : '❌ No logo uploaded yet';
+  }
 }
 
 async function uploadLogo() {
   const f = document.getElementById('logoFile').files[0];
-  if (!f) return alert('Choose file');
+  if (!f) return alert('Choose a file first');
+
+  // Validate size
+  if (f.size > 5 * 1024 * 1024) return alert('File too large (max 5MB)');
+  if (f.size < 100) return alert('File too small (invalid image)');
+
   const fd = new FormData();
   fd.append('logo', f);
-  const r = await fetch(API + '/upload-logo', { method: 'POST', headers: HA, body: fd });
+
+  const btn = event.target;
+  btn.disabled = true;
+  btn.textContent = '⏳ Uploading...';
+
+  try {
+    const r = await fetch(API + '/upload-logo', { method: 'POST', headers: HA, body: fd });
+    const d = await r.json();
+    if (d.error) throw new Error(d.error);
+    toast('✅ Logo uploaded (' + (d.size / 1024).toFixed(1) + 'KB)');
+    setTimeout(() => location.reload(), 1000);
+  } catch (e) {
+    toast('❌ ' + e.message, 'error');
+    btn.disabled = false;
+    btn.textContent = '📤 Upload Logo';
+  }
+}
+
+async function setLogoUrl() {
+  const url = document.getElementById('logoUrlInput').value.trim();
+  if (!url) return alert('Enter a URL');
+  if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    return alert('URL must start with http:// or https://');
+  }
+  const r = await fetch(API + '/logo-url', { method: 'PUT', headers: H, body: JSON.stringify({ url }) });
   const d = await r.json();
-  if (d.error) toast('❌ ' + d.error, 'error');
-  else { toast('✅ Logo uploaded'); setTimeout(() => location.reload(), 1000); }
+  if (d.ok) { toast('✅ Logo URL set'); setTimeout(() => location.reload(), 1000); }
+  else toast('❌ ' + d.error, 'error');
+}
+
+async function clearLogo() {
+  if (!confirm('Remove logo?')) return;
+  const r = await fetch(API + '/logo', { method: 'DELETE', headers: H });
+  const d = await r.json();
+  if (d.ok) { toast('✅ Logo removed'); setTimeout(() => location.reload(), 1000); }
+  else toast('❌ ' + d.error, 'error');
 }
 
 async function saveSettings() {
@@ -1252,6 +1315,7 @@ async function saveSettings() {
     })
   });
   toast('✅ Settings saved');
+  loadSidebarLogo();
 }
 
 async function changePassword() {
@@ -1273,4 +1337,5 @@ async function changePassword() {
 // ============================================================
 // BOOT
 // ============================================================
+loadSidebarLogo();
 refreshAll(true);
