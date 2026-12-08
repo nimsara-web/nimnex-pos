@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NIMNEX Dashboard</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <img id="logo" src="/uploads/logo.jpg" style="max-width:80px;border-radius:8px;margin-bottom:10px" onerror="this.style.display='none'">
+      <h2>NIMNEX <span>BRAND</span></h2>
+      <p>POS SYSTEM</p>
+    </div>
+    <nav class="nav">
+      <a href="#" class="active" onclick="showPage('dash',this)"><span class="ico">📊</span> Dashboard</a>
+      <a href="#" onclick="showPage('newbill',this)"><span class="ico">🧾</span> New Bill</a>
+      <a href="#" onclick="showPage('invoices',this)"><span class="ico">📄</span> Invoices</a>
+      <a href="#" onclick="showPage('items',this)"><span class="ico">📦</span> Items</a>
+      <a href="#" onclick="showPage('customers',this)"><span class="ico">👥</span> Customers</a>
+      <a href="#" onclick="showPage('delivery',this)"><span class="ico">🚚</span> Delivery</a>
+      <a href="#" onclick="showPage('expenses',this)"><span class="ico">💰</span> Expenses</a>
+      <a href="#" onclick="showPage('settings',this)"><span class="ico">⚙️</span> Settings</a>
+      <a href="#" onclick="logout()"><span class="ico">🚪</span> Logout</a>
+    </nav>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <button class="menu-toggle" onclick="document.getElementById('sidebar').classList.toggle('open')">☰</button>
+      <h1>NIMNEX <span>POS</span></h1>
+      <div class="user"><span id="whoami" style="color:var(--gold);font-size:13px"></span></div>
+    </div>
+
+    <!-- DASHBOARD -->
+    <div id="page-dash">
+      <div class="stats-grid" id="statsGrid"></div>
+      <div class="panel">
+        <h3>Recent Invoices</h3>
+        <div style="overflow-x:auto"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Total</th><th>Balance</th><th>Status</th></tr></thead><tbody id="recentInv"></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- NEW BILL -->
+    <div id="page-newbill" style="display:none">
+      <div class="panel">
+        <h3>Create New Invoice</h3>
+        <div class="form-row">
+          <div class="form-group"><label>Customer Name</label><input id="b_cname" placeholder="Walk-in Customer"></div>
+          <div class="form-group"><label>Phone</label><input id="b_cphone" placeholder="07X XXX XXXX"></div>
+        </div>
+        <div class="form-group"><label>Address</label><input id="b_caddr" placeholder="Customer address"></div>
+        <div class="form-group"><label>Delivery Address (if different)</label><input id="b_daddr" placeholder="Delivery address"></div>
+        <div class="form-group">
+          <label>Add Item</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <select id="itemSelect" style="flex:2;min-width:200px;padding:11px;background:var(--black);border:1px solid #333;color:#fff;border-radius:8px"></select>
+            <input id="itemQty" type="number" value="1" min="1" style="width:80px;padding:11px;background:var(--black);border:1px solid #333;color:#fff;border-radius:8px">
+            <button class="btn btn-gold" onclick="addItem()">+ Add</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto;margin-top:15px"><table><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Total</th><th></th></tr></thead><tbody id="billItems"></tbody></table></div>
+        <div class="form-row" style="margin-top:15px">
+          <div class="form-group"><label>Discount</label><input id="b_discount" type="number" value="0"></div>
+          <div class="form-group"><label>Paid Amount</label><input id="b_paid" type="number" value="0"></div>
+        </div>
+        <div class="form-group"><label>Payment Method</label><select id="b_pmethod"><option>cash</option><option>card</option><option>bank transfer</option><option>online</option></select></div>
+        <div class="form-group"><label>Notes</label><textarea id="b_notes" rows="2"></textarea></div>
+        <div style="background:var(--dark2);padding:15px;border-radius:10px;margin-top:10px">
+          <div style="display:flex;justify-content:space-between"><span>Subtotal:</span><b id="sSub">0.00</b></div>
+          <div style="display:flex;justify-content:space-between"><span>Discount:</span><b id="sDisc">0.00</b></div>
+          <div style="display:flex;justify-content:space-between;color:var(--gold);font-size:18px;margin-top:6px"><span>Total:</span><b id="sTotal">0.00</b></div>
+          <div style="display:flex;justify-content:space-between;color:var(--red)"><span>Balance:</span><b id="sBal">0.00</b></div>
+        </div>
+        <button class="btn" style="width:100%;margin-top:15px" onclick="saveInvoice()">💾 Save Invoice</button>
+      </div>
+    </div>
+
+    <!-- INVOICES -->
+    <div id="page-invoices" style="display:none">
+      <div class="panel">
+        <h3>All Invoices</h3>
+        <div style="overflow-x:auto"><table><thead><tr><th>No</th><th>Customer</th><th>Total</th><th>Paid</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead><tbody id="invTable"></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- ITEMS -->
+    <div id="page-items" style="display:none">
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+          <h3 style="margin:0">Items / Products</h3>
+          <button class="btn btn-gold" onclick="openItemModal()">+ Add Item</button>
+        </div>
+        <div style="overflow-x:auto"><table><thead><tr><th>Code</th><th>Name</th><th>Category</th><th>Price</th><th>Stock</th><th>Actions</th></tr></thead><tbody id="itemsTable"></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- CUSTOMERS -->
+    <div id="page-customers" style="display:none">
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+          <h3 style="margin:0">Customers</h3>
+          <button class="btn btn-gold" onclick="openCustModal()">+ Add Customer</button>
+        </div>
+        <div style="overflow-x:auto"><table><thead><tr><th>Name</th><th>Phone</th><th>Address</th></tr></thead><tbody id="custTable"></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- DELIVERY -->
+    <div id="page-delivery" style="display:none">
+      <div class="panel">
+        <h3>Delivery Tracking</h3>
+        <div style="overflow-x:auto"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Address</th><th>Status</th><th>Action</th></tr></thead><tbody id="delTable"></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- EXPENSES -->
+    <div id="page-expenses" style="display:none">
+      <div class="panel">
+        <h3>Expenses</h3>
+        <div class="form-row">
+          <div class="form-group"><label>Title</label><input id="ex_title"></div>
+          <div class="form-group"><label>Amount</label><input id="ex_amount" type="number"></div>
+        </div>
+        <div class="form-group"><label>Category</label><input id="ex_cat" placeholder="e.g. transport, stock"></div>
+        <button class="btn" onclick="saveExpense()">+ Add Expense</button>
+        <div style="overflow-x:auto;margin-top:15px"><table><thead><tr><th>Title</th><th>Amount</th><th>Category</th><th>Date</th></tr></thead><tbody id="expTable"></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- SETTINGS -->
+    <div id="page-settings" style="display:none">
+      <div class="panel">
+        <h3>Brand & Logo Settings</h3>
+        <div class="form-group">
+          <label>Upload Logo (JPG / PNG)</label>
+          <input type="file" id="logoFile" accept="image/*">
+          <button class="btn btn-gold" onclick="uploadLogo()" style="margin-top:8px">Upload Logo</button>
+          <p id="logoUrlText" style="font-size:12px;color:var(--gray);margin-top:8px"></p>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label>Brand Name</label><input id="st_brand"></div>
+          <div class="form-group"><label>WhatsApp</label><input id="st_wa"></div>
+        </div>
+        <button class="btn" onclick="saveSettings()">Save Settings</button>
+      </div>
+      <div class="panel">
+        <h3>About</h3>
+        <p style="color:var(--gray);font-size:14px;line-height:1.8">
+          NIMNEX BRAND POS System<br>
+          📱 WhatsApp: 0784280074<br>
+          📘 Facebook / TikTok: NIMNEX BRAND<br>
+          Designed for multi-shop business management.
+        </p>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<!-- ITEM MODAL -->
+<div class="modal" id="itemModal">
+  <div class="modal-content">
+    <h3>Add / Edit Item</h3>
+    <input type="hidden" id="itemId">
+    <div class="form-row">
+      <div class="form-group"><label>Code</label><input id="i_code"></div>
+      <div class="form-group"><label>Name</label><input id="i_name"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Category</label><input id="i_cat"></div>
+      <div class="form-group"><label>Price</label><input id="i_price" type="number"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Cost</label><input id="i_cost" type="number"></div>
+      <div class="form-group"><label>Stock</label><input id="i_stock" type="number"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-danger" onclick="closeModal('itemModal')">Cancel</button>
+      <button class="btn" onclick="saveItem()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- CUSTOMER MODAL -->
+<div class="modal" id="custModal">
+  <div class="modal-content">
+    <h3>Add Customer</h3>
+    <div class="form-group"><label>Name</label><input id="c_name"></div>
+    <div class="form-group"><label>Phone</label><input id="c_phone"></div>
+    <div class="form-group"><label>Address</label><input id="c_addr"></div>
+    <div class="modal-actions">
+      <button class="btn btn-danger" onclick="closeModal('custModal')">Cancel</button>
+      <button class="btn" onclick="saveCustomer()">Save</button>
+    </div>
+  </div>
+</div>
+
+<script src="/js/dashboard.js"></script>
+</body>
+</html>
