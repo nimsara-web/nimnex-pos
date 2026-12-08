@@ -10,17 +10,9 @@ body{background:#f0f0f0;padding:20px}
 .invoice{max-width:800px;margin:0 auto;background:#fff;border:2px solid #0a0a0a;border-radius:12px;overflow:hidden}
 .top{background:#0a0a0a;color:#fff;padding:25px 30px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:15px}
 .brand-area{display:flex;align-items:center;gap:15px}
-.brand-logo-wrap{
-  width:80px;height:80px;flex-shrink:0;
-  background:#fff;border:2px solid #d4af37;border-radius:10px;
-  display:flex;align-items:center;justify-content:center;
-  overflow:hidden;padding:4px;
-}
-.brand-logo-wrap img{max-width:100%;max-height:100%;object-fit:contain;display:block}
-.brand-logo-wrap .fallback{
-  font-size:38px;color:#0a0a0a;font-weight:900;letter-spacing:-2px;
-  text-align:center;line-height:1;
-}
+.brand-logo-wrap{width:80px;height:80px;flex-shrink:0;background:#fff;border:2px solid #d4af37;border-radius:10px;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:4px}
+.brand-logo-wrap img{max-width:100%;max-height:100%;object-fit:contain;display:none}
+.brand-logo-wrap .fallback{font-size:38px;color:#0a0a0a;font-weight:900;letter-spacing:-2px}
 .brand-logo-wrap .fallback span{color:#e63946}
 .brand-area h1{font-size:24px;letter-spacing:3px}
 .brand-area h1 span{color:#e63946}
@@ -31,6 +23,10 @@ body{background:#f0f0f0;padding:20px}
 .info{padding:25px 30px;display:grid;grid-template-columns:1fr 1fr;gap:20px;border-bottom:1px solid #eee}
 .info h4{color:#d4af37;font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:8px}
 .info p{font-size:13px;color:#333;line-height:1.6}
+.payment-status{padding:12px 30px;text-align:center;font-size:18px;font-weight:bold;letter-spacing:2px;text-transform:uppercase}
+.payment-status.paid{background:#d4f5e0;color:#0a7a3a}
+.payment-status.not-paid{background:#fde0e3;color:#a01f2a}
+.payment-status.partial{background:#fff3cd;color:#856404}
 table{width:100%;border-collapse:collapse}
 thead{background:#0a0a0a;color:#fff}
 th{padding:12px;font-size:11px;letter-spacing:1px;text-transform:uppercase;text-align:left}
@@ -38,7 +34,7 @@ th:last-child,td:last-child{text-align:right}
 td{padding:12px;font-size:13px;color:#333;border-bottom:1px solid #f0f0f0}
 tr:nth-child(even) td{background:#fafafa}
 .totals{padding:20px 30px;display:flex;justify-content:flex-end}
-.totals-table{width:300px}
+.totals-table{width:320px}
 .totals-table tr td{padding:8px 12px;border:none;font-size:14px}
 .totals-table .total-row td{background:#0a0a0a;color:#fff;font-size:16px;font-weight:bold;border-radius:6px}
 .totals-table .total-row td:first-child{border-top-left-radius:6px;border-bottom-left-radius:6px}
@@ -50,11 +46,15 @@ tr:nth-child(even) td{background:#fafafa}
 .badge{padding:4px 12px;border-radius:20px;font-size:10px;font-weight:bold;text-transform:uppercase;letter-spacing:1px}
 .badge-paid{background:#d4f5e0;color:#0a7a3a}
 .badge-pending{background:#fde0e3;color:#a01f2a}
-.actions{max-width:800px;margin:0 auto 20px;display:flex;gap:10px;justify-content:flex-end}
-.actions button{padding:12px 22px;background:#0a0a0a;color:#d4af37;border:1px solid #d4af37;border-radius:8px;cursor:pointer;font-weight:bold;letter-spacing:1px}
+.actions{max-width:800px;margin:0 auto 20px;display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.actions button{padding:12px 22px;background:#0a0a0a;color:#d4af37;border:1px solid #d4af37;border-radius:8px;cursor:pointer;font-weight:bold;letter-spacing:1px;font-size:14px}
 .actions button:hover{background:#d4af37;color:#0a0a0a}
+.actions button.green{background:#2ecc71;color:#000;border-color:#2ecc71}
 .loading{text-align:center;padding:60px;font-size:18px;color:#666}
 .error{text-align:center;padding:60px;color:#e63946;font-size:18px}
+.delivery-box{padding:15px 30px;background:#fafafa;border-bottom:1px solid #eee}
+.delivery-box h4{color:#d4af37;font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:8px}
+.delivery-box p{font-size:13px;color:#333;line-height:1.6}
 @media print{
   body{background:#fff;padding:0}
   .actions{display:none}
@@ -71,6 +71,7 @@ tr:nth-child(even) td{background:#fafafa}
 
 <div class="actions">
   <button onclick="window.print()">🖨 Print / PDF</button>
+  <button class="green" onclick="window.open('/receipt.html?id=' + getParam('id'), '_blank')">🧾 Thermal Receipt</button>
   <button onclick="window.close()">✕ Close</button>
 </div>
 
@@ -81,11 +82,11 @@ tr:nth-child(even) td{background:#fafafa}
       <div class="brand-area">
         <div class="brand-logo-wrap" id="logoWrap">
           <div class="fallback" id="logoFallback">N<span>X</span></div>
-          <img id="logoImg" src="" alt="Logo" style="display:none">
+          <img id="logoImg" alt="Logo">
         </div>
         <div>
-          <h1>NIMNEX <span>BRAND</span></h1>
-          <p>PREMIUM BUSINESS SOLUTIONS</p>
+          <h1 id="brandName">NIMNEX <span>BRAND</span></h1>
+          <p id="brandTagline">PREMIUM BUSINESS SOLUTIONS</p>
         </div>
       </div>
       <div class="inv-info">
@@ -96,6 +97,9 @@ tr:nth-child(even) td{background:#fafafa}
     </div>
     <div class="bar"></div>
 
+    <!-- PAYMENT STATUS BANNER -->
+    <div id="paymentStatusBanner" class="payment-status not-paid">❌ NOT PAID</div>
+
     <div class="info">
       <div>
         <h4>BILL TO</h4>
@@ -104,16 +108,44 @@ tr:nth-child(even) td{background:#fafafa}
       <div>
         <h4>PAYMENT</h4>
         <p>Method: <span id="pMethod">-</span><br>
-           Status: <span id="pStatus" class="badge"></span></p>
+           Status: <span id="pStatus" class="badge"></span><br>
+           Paid: <b id="paidAmt">Rs 0</b><br>
+           Balance: <b id="balAmt" style="color:#e63946">Rs 0</b></p>
       </div>
     </div>
 
-    <div class="info" id="deliverySection" style="border-top:none;padding-top:0">
-      <div>
-        <h4>DELIVERY</h4>
-        <p id="deliveryInfo">—</p>
+    <!-- DELIVERY SECTION (only if needsDelivery) -->
+    <div class="delivery-box" id="deliverySection" style="display:none">
+      <h4>🚚 DELIVERY DETAILS</h4>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:15px">
+        <div>
+          <p><b style="color:#d4af37">Recipient:</b></p>
+          <p><b id="recipientName">-</b><br>
+             📞 <span id="recipientPhone"></span><br>
+             📍 <span id="recipientAddress"></span></p>
+          <p id="recipientNotesLine" style="display:none;margin-top:8px">
+            <b>Note:</b> <span id="recipientNotes"></span>
+          </p>
+        </div>
+        <div>
+          <p><b style="color:#d4af37">Delivery Info:</b></p>
+          <p>Area: <span id="deliveryArea">-</span><br>
+             Fee: <span id="deliveryFeeAmt">Rs 0</span><br>
+             Status: <span id="deliveryStatus" class="badge"></span></p>
+        </div>
       </div>
-      <div></div>
+    </div>
+
+    <!-- PICKUP SECTION (only if NOT needsDelivery) -->
+    <div class="delivery-box" id="pickupSection" style="display:none">
+      <h4>📍 PICKUP DETAILS</h4>
+      <div>
+        <p><b style="color:#d4af37">Pickup Location:</b></p>
+        <p id="pickupLocationText">-</p>
+        <p id="pickupNotesLine" style="display:none;margin-top:8px">
+          <b>Note:</b> <span id="pickupNotes"></span>
+        </p>
+      </div>
     </div>
 
     <table>
@@ -125,6 +157,7 @@ tr:nth-child(even) td{background:#fafafa}
       <table class="totals-table">
         <tr><td>Subtotal</td><td id="tSub">0.00</td></tr>
         <tr><td>Discount</td><td id="tDisc">0.00</td></tr>
+        <tr id="tDelFeeRow" style="display:none"><td>Delivery Fee</td><td id="tDelFee">0.00</td></tr>
         <tr class="total-row"><td>TOTAL</td><td id="tTotal">0.00</td></tr>
         <tr><td>Paid</td><td id="tPaid">0.00</td></tr>
         <tr class="bal-row"><td>Balance</td><td id="tBal">0.00</td></tr>
@@ -141,154 +174,154 @@ tr:nth-child(even) td{background:#fafafa}
 
 <script>
 const token = localStorage.getItem('token');
-const id = new URLSearchParams(location.search).get('id');
 if (!token) location.href = '/';
+const id = new URLSearchParams(location.search).get('id');
 
-// ============================================================
-// LOGO LOADING — Robust with fallback
-// ============================================================
-let logoResolved = false;
-
-function logoError(msg) {
-  if (logoResolved) return;
-  logoResolved = true;
-  console.warn('⚠️ Logo failed:', msg);
-  const img = document.getElementById('logoImg');
-  const fallback = document.getElementById('logoFallback');
-  if (img) { img.style.display = 'none'; img.src = ''; }
-  if (fallback) fallback.style.display = 'block';
+function getParam(name) {
+  return new URLSearchParams(location.search).get(name);
 }
 
-function logoSuccess(src) {
-  if (!src) return logoError('empty src');
-  if (logoResolved) return;
-
-  const img = document.getElementById('logoImg');
-  const fallback = document.getElementById('logoFallback');
-  if (!img) return;
-
-  // Test load first (hidden), then swap
-  const test = new Image();
-  let done = false;
-
-  const timeout = setTimeout(() => {
-    if (done) return;
-    done = true;
-    logoError('timeout');
-  }, 5000);
-
-  test.onload = () => {
-    if (done) return;
-    done = true;
-    clearTimeout(timeout);
-    logoResolved = true;
-    img.src = src;
-    img.style.display = 'block';
-    if (fallback) fallback.style.display = 'none';
-    console.log('✅ Logo loaded, size:', test.width + 'x' + test.height);
-  };
-
-  test.onerror = () => {
-    if (done) return;
-    done = true;
-    clearTimeout(timeout);
-    logoError('image load error');
-  };
-
-  test.src = src;
+function escapeHtml(s) {
+  if (!s) return '';
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 async function loadLogo() {
   try {
-    console.log('Fetching settings...');
     const sr = await fetch('/api/settings');
-    if (!sr.ok) return logoError('settings status ' + sr.status);
-
     const settings = await sr.json();
-    console.log('Settings:', {
-      logoType: settings.logo_url?.startsWith('data:') ? 'Base64' : settings.logo_url?.startsWith('http') ? 'URL' : settings.logo_url?.startsWith('/') ? 'File path (bad)' : 'None',
-      logoLen: settings.logo_url?.length || 0,
-      brand: settings.brand_name
-    });
 
-    // Footer
+    // Brand name
     if (settings.brand_name) {
-      document.getElementById('footerBrand').textContent = settings.brand_name;
+      const bn = settings.brand_name;
+      const parts = bn.split(' ');
+      if (parts.length > 1) {
+        document.getElementById('brandName').innerHTML = parts[0] + ' <span>' + parts.slice(1).join(' ') + '</span>';
+      } else {
+        document.getElementById('brandName').textContent = bn;
+      }
+      document.getElementById('footerBrand').textContent = bn;
     }
+
     document.getElementById('footerSocial').innerHTML =
       '📱 WhatsApp: ' + (settings.whatsapp || '0784280074') +
       ' &nbsp;|&nbsp; FB / TikTok / WhatsApp: ' + (settings.brand_name || 'NIMNEX BRAND');
 
-    // Try Base64 first
+    // Logo
     if (settings.logo_url && (settings.logo_url.startsWith('data:') || settings.logo_url.startsWith('http'))) {
-      logoSuccess(settings.logo_url);
-    } else if (settings.logo_url && settings.logo_url.startsWith('/uploads/')) {
-      // Old file path — try it, but it will likely fail on Render restart
-      console.warn('Old file-based logo, trying:', settings.logo_url);
-      logoSuccess(settings.logo_url);
+      const test = new Image();
+      test.onload = () => {
+        document.getElementById('logoImg').src = settings.logo_url;
+        document.getElementById('logoImg').style.display = 'block';
+        document.getElementById('logoFallback').style.display = 'none';
+      };
+      test.onerror = () => {
+        document.getElementById('logoFallback').style.display = 'block';
+      };
+      test.src = settings.logo_url;
     } else {
-      // No logo — try default, will fail → fallback
-      logoError('no logo in settings');
+      document.getElementById('logoFallback').style.display = 'block';
     }
   } catch (e) {
-    console.error('Logo load exception:', e);
-    logoError(e.message);
+    document.getElementById('logoFallback').style.display = 'block';
   }
 }
 
-// ============================================================
-// INVOICE LOAD
-// ============================================================
 async function load() {
   try {
     if (!id) { showError('No invoice ID'); return; }
-
-    // Load logo (parallel)
     loadLogo();
 
     const r = await fetch('/api/invoices/' + id, { headers: { 'Authorization': 'Bearer ' + token } });
     if (!r.ok) { showError('Invoice not found (' + r.status + ')'); return; }
     const inv = await r.json();
 
+    // Invoice info
     document.getElementById('invNo').textContent = '#' + (inv.invoice_no || 'N/A');
-    const dateStr = inv.createdAt || inv.created_at;
-    document.getElementById('invDate').textContent = dateStr ? new Date(dateStr).toLocaleString() : '';
+    document.getElementById('invDate').textContent = new Date(inv.createdAt).toLocaleString();
     document.getElementById('cName').textContent = inv.customer_name || 'Walk-in Customer';
     document.getElementById('cPhone').textContent = inv.customer_phone || '';
     document.getElementById('cAddr').textContent = inv.customer_address || '';
+
+    const f = n => 'Rs ' + Number(n || 0).toLocaleString();
+
+    // Payment method
     const pm = (inv.payment_method || 'cash');
     document.getElementById('pMethod').textContent = pm.charAt(0).toUpperCase() + pm.slice(1);
+
+    // Payment status
     const status = inv.status || 'pending';
     document.getElementById('pStatus').textContent = status;
     document.getElementById('pStatus').className = 'badge badge-' + status;
+    document.getElementById('paidAmt').textContent = f(inv.paid);
+    document.getElementById('balAmt').textContent = f(inv.balance);
 
-    // Delivery
-    if (inv.needsDelivery) {
-      const ds = (inv.delivery_status || 'pending').replace(/_/g, ' ').toUpperCase();
-      document.getElementById('deliveryInfo').innerHTML =
-        `<b style="color:#d4af37">🚚 ${ds}</b><br>${inv.delivery_address || ''}`;
+    // PAYMENT STATUS BANNER
+    const banner = document.getElementById('paymentStatusBanner');
+    if (inv.balance <= 0) {
+      banner.textContent = '✅ PAID';
+      banner.className = 'payment-status paid';
+    } else if (inv.paid > 0) {
+      banner.textContent = '⚠️ PARTIALLY PAID — Balance: ' + f(inv.balance);
+      banner.className = 'payment-status partial';
     } else {
-      document.getElementById('deliveryInfo').innerHTML =
-        '<span style="color:#888">📍 Pickup / Walk-in — No delivery</span>';
+      banner.textContent = '❌ NOT PAID';
+      banner.className = 'payment-status not-paid';
+    }
+
+    // DELIVERY or PICKUP section
+    if (inv.needsDelivery === true) {
+      // Show delivery
+      document.getElementById('deliverySection').style.display = 'block';
+      document.getElementById('pickupSection').style.display = 'none';
+
+      document.getElementById('recipientName').textContent = inv.recipient_name || inv.customer_name || '-';
+      document.getElementById('recipientPhone').textContent = inv.recipient_phone || inv.customer_phone || '-';
+      document.getElementById('recipientAddress').textContent = inv.recipient_address || inv.delivery_address || inv.customer_address || '-';
+
+      if (inv.recipient_notes) {
+        document.getElementById('recipientNotesLine').style.display = 'block';
+        document.getElementById('recipientNotes').textContent = inv.recipient_notes;
+      }
+
+      document.getElementById('deliveryArea').textContent = inv.delivery_area || '-';
+      document.getElementById('deliveryFeeAmt').textContent = f(inv.delivery_fee);
+
+      const ds = (inv.delivery_status || 'pending').replace(/_/g, ' ').toUpperCase();
+      document.getElementById('deliveryStatus').textContent = ds;
+      document.getElementById('deliveryStatus').className = 'badge badge-' +
+        (inv.delivery_status === 'delivered' ? 'paid' : 'pending');
+
+      // Delivery fee row
+      if (inv.delivery_fee > 0) {
+        document.getElementById('tDelFeeRow').style.display = 'table-row';
+        document.getElementById('tDelFee').textContent = f(inv.delivery_fee);
+      }
+    } else {
+      // Show pickup — NO delivery info
+      document.getElementById('deliverySection').style.display = 'none';
+      document.getElementById('pickupSection').style.display = 'block';
+      document.getElementById('pickupLocationText').textContent = inv.pickup_location || 'Store pickup — Please collect from store';
+      if (inv.pickup_notes) {
+        document.getElementById('pickupNotesLine').style.display = 'block';
+        document.getElementById('pickupNotes').textContent = inv.pickup_notes;
+      }
+      document.getElementById('tDelFeeRow').style.display = 'none';
     }
 
     // Items
     const items = inv.items || [];
-    if (!items.length) {
-      document.getElementById('invItems').innerHTML =
-        '<tr><td colspan="4" style="text-align:center;color:#999">No items</td></tr>';
-    } else {
-      document.getElementById('invItems').innerHTML = items.map(i => `
-        <tr>
-          <td>${escapeHtml(i.item_name || '-')}${i.needsDelivery ? ' 🚚' : ''}</td>
-          <td>${i.qty || 0}</td>
-          <td>Rs ${Number(i.price || 0).toLocaleString()}</td>
-          <td>Rs ${Number(i.total || 0).toLocaleString()}</td>
-        </tr>`).join('');
-    }
+    document.getElementById('invItems').innerHTML = items.length
+      ? items.map(i => `
+          <tr>
+            <td>${escapeHtml(i.item_name || '-')}</td>
+            <td>${i.qty || 0}</td>
+            <td>${f(i.price)}</td>
+            <td>${f(i.total)}</td>
+          </tr>`).join('')
+      : '<tr><td colspan="4" style="text-align:center;color:#999">No items</td></tr>';
 
     // Totals
-    const f = n => 'Rs ' + Number(n || 0).toLocaleString();
     document.getElementById('tSub').textContent = f(inv.subtotal);
     document.getElementById('tDisc').textContent = f(inv.discount);
     document.getElementById('tTotal').textContent = f(inv.total);
@@ -301,18 +334,13 @@ async function load() {
 
   } catch (err) {
     console.error(err);
-    showError('Failed to load invoice: ' + err.message);
+    showError('Failed to load: ' + err.message);
   }
 }
 
 function showError(msg) {
   document.getElementById('loadingBox').className = 'error';
   document.getElementById('loadingBox').textContent = '❌ ' + msg;
-}
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 load();
