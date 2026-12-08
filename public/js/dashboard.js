@@ -1,5 +1,5 @@
 // ============================================================
-// NIMNEX POS v4.0 — Dashboard JS
+// NIMNEX POS v4.1 — Dashboard JS
 // ============================================================
 const token = localStorage.getItem('token');
 if (!token) location.href = '/';
@@ -35,7 +35,9 @@ function toast(msg, type) {
   document.body.appendChild(t);
   setTimeout(() => t.remove(), 3000);
 }
-function confirmDelete(msg) { return confirm('⚠️ DELETE?\n\n' + msg + '\n\nUndo කරන්න බෑ!'); }
+function confirmDelete(msg) {
+  return confirm('⚠️ DELETE?\n\n' + msg + '\n\nUndo කරන්න බෑ!');
+}
 
 document.getElementById('whoami').textContent = '👤 ' + (localStorage.getItem('username') || 'admin');
 
@@ -49,7 +51,10 @@ async function loadSidebarLogo() {
       img.src = s.logo_url;
       img.style.display = 'block';
       if (ph) ph.style.display = 'none';
-      img.onerror = () => { img.style.display = 'none'; if (ph) ph.style.display = 'flex'; };
+      img.onerror = () => {
+        img.style.display = 'none';
+        if (ph) ph.style.display = 'flex';
+      };
     } else {
       img.style.display = 'none';
       if (ph) ph.style.display = 'flex';
@@ -57,7 +62,7 @@ async function loadSidebarLogo() {
   } catch (e) { console.error(e); }
 }
 
-// ============ REFRESH ============
+// ============ REFRESH ALL ============
 async function refreshAll(silent) {
   try {
     const r = await fetch(API + '/refresh-all', { headers: H });
@@ -129,7 +134,7 @@ function renderDashboard(s, inv) {
     <tr><td>${i.invoice_no}</td><td>${i.customer_name || '-'}</td>
     <td>${fmt(i.total)}</td><td style="color:var(--gold)">${fmt(i.profit)}</td>
     <td>${fmt(i.balance)}</td>
-    <td>${i.needsDelivery ? '🚚' : '—'}</td>
+    <td>${i.needsDelivery === true ? '🚚' : '📍'}</td>
     <td><span class="badge badge-${i.status}">${i.status}</span></td></tr>`).join('');
   loadProfitChart();
 }
@@ -521,7 +526,7 @@ function renderCustomOrders(list) {
       <td><span class="badge badge-${statusColors[c.status] || 'pending'}">${c.status}</span></td>
       <td>${c.deadline ? new Date(c.deadline).toLocaleDateString() : '-'}</td>
       <td style="text-align:right;white-space:nowrap">
-        <button class="btn btn-sm btn-green" onclick="viewCustomOrder('${c._id}')" title="View">👁️</button>
+        <button class="btn btn-sm btn-green" onclick="viewCustomOrder('${c._id}')">👁️</button>
         <button class="btn btn-sm btn-gold" onclick="editCustomOrder('${c._id}')">✏️</button>
         <button class="btn btn-sm btn-danger" onclick="deleteCustomOrder('${c._id}', '${esc(c.order_no)}')">🗑️</button>
       </td>
@@ -609,7 +614,6 @@ async function saveCustomOrder() {
   const res = await r.json();
   if (res.error) return alert('Error: ' + res.error);
 
-  // Upload design if selected
   const designFile = document.getElementById('co_design').files[0];
   const orderId = editId || res.id;
   if (designFile && orderId) {
@@ -617,7 +621,7 @@ async function saveCustomOrder() {
     fd.append('design', designFile);
     try {
       await fetch(API + '/custom-orders/' + orderId + '/design', { method: 'POST', headers: HA, body: fd });
-    } catch (e) { console.warn('Design upload failed:', e); }
+    } catch (e) { console.warn('Design upload:', e); }
   }
 
   toast(editId ? '✅ Updated' : '✅ Created');
@@ -629,18 +633,12 @@ async function saveCustomOrder() {
 async function viewCustomOrder(id) {
   const c = DATA.customOrders.find(x => x._id === id);
   if (!c) return;
-  const box = document.getElementById('reportBox') || (() => {
-    const d = document.createElement('div');
-    d.id = 'reportBox';
-    d.className = 'panel';
-    document.getElementById('page-customorders').appendChild(d);
-    return d;
-  })();
+  const box = document.getElementById('customOrderViewBox');
   box.style.display = 'block';
   box.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
       <h3 style="margin:0">🎨 ${c.order_no}</h3>
-      <button class="btn btn-sm btn-danger" onclick="document.getElementById('reportBox').style.display='none'">✕ Close</button>
+      <button class="btn btn-sm btn-danger" onclick="document.getElementById('customOrderViewBox').style.display='none'">✕ Close</button>
     </div>
     <div class="form-row">
       <div><b>Customer:</b> ${c.customer_name || '-'}<br><b>Phone:</b> ${c.customer_phone || '-'}<br><b>Address:</b> ${c.customer_address || '-'}</div>
@@ -673,16 +671,22 @@ async function prepareNewBill() {
     itemsCache.map(i => `<option value="${i._id}">${i.name} - ${fmt(i.price)}</option>`).join('');
   document.getElementById('b_delivery_area').innerHTML =
     '<option value="">-- Select Area --</option>' +
-    areasCache.filter(a => a.active).map(a => `<option value="${a.name}">${a.name} (Rs ${a.fee || a.deliveryFee})</option>`).join('');
+    areasCache.filter(a => a.active).map(a => `<option value="${a.name}">${a.name} (Rs ${a.deliveryFee || 0})</option>`).join('');
 
   if (!window.__editingInvoiceId) {
     billItems = [];
     document.getElementById('billTitle').textContent = 'Create New Invoice';
     document.getElementById('cancelEditBtn').style.display = 'none';
-    document.getElementById('b_needs_delivery').value = 'no';
-    document.getElementById('itemNeedsDelivery').checked = false;
+    document.getElementById('deliveryToggle').checked = false;
     document.getElementById('b_delivery_area').value = '';
     document.getElementById('b_delivery_fee').value = 0;
+    document.getElementById('b_daddr').value = '';
+    document.getElementById('b_recipient_name').value = '';
+    document.getElementById('b_recipient_phone').value = '';
+    document.getElementById('b_recipient_address').value = '';
+    document.getElementById('b_recipient_notes').value = '';
+    document.getElementById('b_pickup_location').value = '';
+    document.getElementById('b_pickup_notes').value = '';
   } else {
     document.getElementById('billTitle').textContent = 'Edit Invoice';
     document.getElementById('cancelEditBtn').style.display = 'block';
@@ -693,13 +697,26 @@ async function prepareNewBill() {
 }
 
 function onDeliveryToggle() {
-  const yes = document.getElementById('b_needs_delivery').value === 'yes';
-  const addr = document.getElementById('b_daddr');
-  addr.style.opacity = yes ? '1' : '0.5';
-  addr.placeholder = yes ? 'Delivery address' : 'Not required';
-  if (!yes) {
+  const checked = document.getElementById('deliveryToggle').checked;
+  const deliverySec = document.getElementById('deliverySection');
+  const pickupSec = document.getElementById('pickupSection');
+  const feeRow = document.getElementById('sDelFeeRow');
+
+  if (checked) {
+    deliverySec.style.display = 'block';
+    pickupSec.style.display = 'none';
+    feeRow.style.display = 'flex';
+  } else {
+    deliverySec.style.display = 'none';
+    pickupSec.style.display = 'block';
+    feeRow.style.display = 'none';
     document.getElementById('b_delivery_fee').value = 0;
     document.getElementById('b_delivery_area').value = '';
+    document.getElementById('b_daddr').value = '';
+    document.getElementById('b_recipient_name').value = '';
+    document.getElementById('b_recipient_phone').value = '';
+    document.getElementById('b_recipient_address').value = '';
+    document.getElementById('b_recipient_notes').value = '';
   }
   updateTotals();
 }
@@ -707,7 +724,11 @@ function onDeliveryToggle() {
 function onAreaChange() {
   const areaName = document.getElementById('b_delivery_area').value;
   const area = areasCache.find(a => a.name === areaName);
-  document.getElementById('b_delivery_fee').value = area ? (area.deliveryFee || area.fee || 0) : 0;
+  const fee = area ? (area.deliveryFee || 0) : 0;
+  document.getElementById('b_delivery_fee').value = fee;
+  if (areaName && !document.getElementById('b_daddr').value) {
+    document.getElementById('b_daddr').value = document.getElementById('b_caddr').value;
+  }
   updateTotals();
 }
 
@@ -719,10 +740,16 @@ function onCustomerSelect() {
   document.getElementById('b_cname').value = c.name || '';
   document.getElementById('b_cphone').value = c.phone || '';
   document.getElementById('b_caddr').value = c.address || '';
-  document.getElementById('b_daddr').value = c.address || '';
-  if (c.area) {
-    document.getElementById('b_delivery_area').value = c.area;
-    onAreaChange();
+
+  if (document.getElementById('deliveryToggle').checked) {
+    document.getElementById('b_daddr').value = c.address || '';
+    document.getElementById('b_recipient_name').value = c.name || '';
+    document.getElementById('b_recipient_phone').value = c.phone || '';
+    document.getElementById('b_recipient_address').value = c.address || '';
+    if (c.area) {
+      document.getElementById('b_delivery_area').value = c.area;
+      onAreaChange();
+    }
   }
 }
 
@@ -732,7 +759,7 @@ function onItemSelect() {
   const vsel = document.getElementById('variantSelect');
   if (item && item.hasVariants && item.variants.length) {
     vsel.style.display = 'block';
-    vsel.innerHTML = '<option value="">-- Select size/colour --</option>' +
+    vsel.innerHTML = '<option value="">-- Select --</option>' +
       item.variants.map(v => `<option value="${v._id}">${v.size || '-'} / ${v.color || '-'} (${v.stock})</option>`).join('');
   } else {
     vsel.style.display = 'none';
@@ -744,7 +771,7 @@ function addItem() {
   const item = itemsCache.find(i => i._id === id);
   if (!item) return;
   const qty = parseInt(document.getElementById('itemQty').value) || 1;
-  const needsDelivery = document.getElementById('itemNeedsDelivery').checked;
+
   let variantId, size = '', color = '';
   if (item.hasVariants) {
     variantId = document.getElementById('variantSelect').value;
@@ -755,16 +782,14 @@ function addItem() {
   } else {
     if (item.stock < qty) return alert('Not enough stock');
   }
-  const existing = billItems.find(b => b.id === id && b.variantId === variantId && b.needsDelivery === needsDelivery);
+
+  const existing = billItems.find(b => b.id === id && b.variantId === variantId);
   if (existing) existing.qty += qty;
   else billItems.push({
     id: item._id, name: item.name, price: item.price,
     cost: item.cost || 0, qty,
-    variantId, size, color, needsDelivery
+    variantId, size, color
   });
-  if (needsDelivery) document.getElementById('b_needs_delivery').value = 'yes';
-  onDeliveryToggle();
-  document.getElementById('itemNeedsDelivery').checked = false;
   renderBillItems();
 }
 
@@ -775,7 +800,6 @@ function renderBillItems() {
     <tr>
       <td>${b.name}</td><td>${b.size || '-'}</td><td>${b.color || '-'}</td>
       <td>${b.qty}</td><td>${fmt(b.price)}</td>
-      <td>${b.needsDelivery ? '<span class="badge badge-delivered">🚚</span>' : '<span class="badge badge-pending">Pickup</span>'}</td>
       <td>${fmt(b.price * b.qty)}</td>
       <td><button class="btn btn-sm btn-danger" onclick="removeBillItem(${i})">✕</button></td>
     </tr>`).join('');
@@ -785,9 +809,11 @@ function renderBillItems() {
 function updateTotals() {
   const sub = billItems.reduce((s, b) => s + b.price * b.qty, 0);
   const disc = parseFloat(document.getElementById('b_discount').value) || 0;
-  const delFee = parseFloat(document.getElementById('b_delivery_fee').value) || 0;
+  const needsDelivery = document.getElementById('deliveryToggle')?.checked || false;
+  const delFee = needsDelivery ? (parseFloat(document.getElementById('b_delivery_fee').value) || 0) : 0;
   const paid = parseFloat(document.getElementById('b_paid').value) || 0;
   const total = sub - disc + delFee;
+
   document.getElementById('sSub').textContent = sub.toFixed(2);
   document.getElementById('sDisc').textContent = disc.toFixed(2);
   document.getElementById('sDelFee').textContent = delFee.toFixed(2);
@@ -796,7 +822,7 @@ function updateTotals() {
 }
 
 document.addEventListener('input', e => {
-  if (['b_discount', 'b_paid'].includes(e.target.id)) updateTotals();
+  if (['b_discount', 'b_paid', 'b_delivery_fee'].includes(e.target.id)) updateTotals();
 });
 
 function onPayTypeChange() {
@@ -805,7 +831,8 @@ function onPayTypeChange() {
   if (t === 'pay_now') {
     const sub = billItems.reduce((s, b) => s + b.price * b.qty, 0);
     const disc = parseFloat(document.getElementById('b_discount').value) || 0;
-    const delFee = parseFloat(document.getElementById('b_delivery_fee').value) || 0;
+    const needsDelivery = document.getElementById('deliveryToggle')?.checked || false;
+    const delFee = needsDelivery ? (parseFloat(document.getElementById('b_delivery_fee').value) || 0) : 0;
     paidEl.value = (sub - disc + delFee).toFixed(2);
   } else {
     paidEl.value = 0;
@@ -816,26 +843,35 @@ function onPayTypeChange() {
 async function saveInvoice(printAfter) {
   if (!billItems.length) return alert('Add items first');
   const ptype = document.getElementById('b_ptype').value;
+  const needsDelivery = document.getElementById('deliveryToggle').checked;
+
   let paid = parseFloat(document.getElementById('b_paid').value) || 0;
   if (ptype === 'pay_now' && printAfter && paid === 0) {
     const sub = billItems.reduce((s, b) => s + b.price * b.qty, 0);
     const disc = parseFloat(document.getElementById('b_discount').value) || 0;
-    const delFee = parseFloat(document.getElementById('b_delivery_fee').value) || 0;
+    const delFee = needsDelivery ? (parseFloat(document.getElementById('b_delivery_fee').value) || 0) : 0;
     paid = sub - disc + delFee;
   }
-  const needsDelivery = document.getElementById('b_needs_delivery').value === 'yes' || billItems.some(b => b.needsDelivery);
 
   const data = {
     customer_id: document.getElementById('customerSelect').value || null,
     customer_name: document.getElementById('b_cname').value || 'Walk-in Customer',
     customer_phone: document.getElementById('b_cphone').value,
     customer_address: document.getElementById('b_caddr').value,
-    delivery_address: document.getElementById('b_daddr').value,
-    delivery_area: document.getElementById('b_delivery_area').value,
-    delivery_fee: parseFloat(document.getElementById('b_delivery_fee').value) || 0,
-    needsDelivery, items: billItems,
+    needsDelivery,
+    delivery_address: needsDelivery ? document.getElementById('b_daddr').value : '',
+    delivery_area: needsDelivery ? document.getElementById('b_delivery_area').value : '',
+    delivery_fee: needsDelivery ? (parseFloat(document.getElementById('b_delivery_fee').value) || 0) : 0,
+    recipient_name: needsDelivery ? document.getElementById('b_recipient_name').value : '',
+    recipient_phone: needsDelivery ? document.getElementById('b_recipient_phone').value : '',
+    recipient_address: needsDelivery ? document.getElementById('b_recipient_address').value : '',
+    recipient_notes: needsDelivery ? document.getElementById('b_recipient_notes').value : '',
+    pickup_location: !needsDelivery ? document.getElementById('b_pickup_location').value : '',
+    pickup_notes: !needsDelivery ? document.getElementById('b_pickup_notes').value : '',
+    items: billItems,
     discount: parseFloat(document.getElementById('b_discount').value) || 0,
-    paid, payment_method: document.getElementById('b_pmethod').value,
+    paid,
+    payment_method: document.getElementById('b_pmethod').value,
     payment_type: ptype,
     notes: document.getElementById('b_notes').value
   };
@@ -853,22 +889,22 @@ async function saveInvoice(printAfter) {
     document.getElementById('cancelEditBtn').style.display = 'none';
     document.getElementById('billTitle').textContent = 'Create New Invoice';
   } else {
-    alert('✅ Invoice ' + res.invoice_no + '\nProfit: ' + fmt(res.profit));
-    if (printAfter || confirm('Open invoice?')) {
+    const deliveryMsg = res.needsDelivery ? '\n🚚 Delivery + recipient saved' : '\n📍 Pickup — no delivery';
+    alert('✅ Invoice ' + res.invoice_no + '\nProfit: ' + fmt(res.profit) + deliveryMsg);
+    if (printAfter || confirm('Open A4 invoice?')) {
       window.open('/invoice.html?id=' + res.id, '_blank');
     }
     if (confirm('Print thermal receipt?')) {
       window.open('/receipt.html?id=' + res.id, '_blank');
     }
   }
+
   prepareNewBill();
   document.getElementById('b_paid').value = 0;
   document.getElementById('b_discount').value = 0;
   document.getElementById('b_notes').value = '';
-  document.getElementById('b_needs_delivery').value = 'no';
-  document.getElementById('b_delivery_area').value = '';
-  document.getElementById('b_delivery_fee').value = 0;
-  document.getElementById('itemNeedsDelivery').checked = false;
+  document.getElementById('deliveryToggle').checked = false;
+  onDeliveryToggle();
 }
 
 function cancelEdit() {
@@ -888,7 +924,7 @@ function renderInvoices(inv) {
       <td>${i.invoice_no}</td>
       <td>${i.customer_name || '-'}</td>
       <td>${i.payment_type || '-'}</td>
-      <td>${i.needsDelivery ? '🚚' : '—'}</td>
+      <td>${i.needsDelivery === true ? '<span class="badge badge-delivered">🚚 Delivery</span>' : '<span class="badge badge-paid">📍 Pickup</span>'}</td>
       <td>${fmt(i.total)}</td>
       <td>${fmt(i.paid)}</td>
       <td>${fmt(i.balance)}</td>
@@ -918,20 +954,79 @@ async function settlePayment(id, balance) {
   if ((await r.json()).ok) { toast('✅ Payment recorded'); refreshAll(true); }
 }
 
+async function editInvoice(id) {
+  try {
+    const inv = await fetch(API + '/invoices/' + id, { headers: H }).then(r => r.json());
+    if (inv.error) return toast('❌ ' + inv.error, 'error');
+    window.__editingInvoiceId = id;
+    await prepareNewBill();
+
+    document.getElementById('customerSelect').value = inv.customer_id || '';
+    document.getElementById('b_cname').value = inv.customer_name || '';
+    document.getElementById('b_cphone').value = inv.customer_phone || '';
+    document.getElementById('b_caddr').value = inv.customer_address || '';
+    document.getElementById('b_discount').value = inv.discount || 0;
+    document.getElementById('b_paid').value = inv.paid || 0;
+    document.getElementById('b_pmethod').value = inv.payment_method || 'cash';
+    document.getElementById('b_ptype').value = inv.payment_type || 'pay_now';
+    document.getElementById('b_notes').value = inv.notes || '';
+
+    document.getElementById('deliveryToggle').checked = inv.needsDelivery === true;
+    onDeliveryToggle();
+
+    if (inv.needsDelivery) {
+      document.getElementById('b_delivery_area').value = inv.delivery_area || '';
+      document.getElementById('b_delivery_fee').value = inv.delivery_fee || 0;
+      document.getElementById('b_daddr').value = inv.delivery_address || '';
+      document.getElementById('b_recipient_name').value = inv.recipient_name || '';
+      document.getElementById('b_recipient_phone').value = inv.recipient_phone || '';
+      document.getElementById('b_recipient_address').value = inv.recipient_address || '';
+      document.getElementById('b_recipient_notes').value = inv.recipient_notes || '';
+    } else {
+      document.getElementById('b_pickup_location').value = inv.pickup_location || '';
+      document.getElementById('b_pickup_notes').value = inv.pickup_notes || '';
+    }
+
+    billItems = (inv.items || []).map(it => ({
+      id: it.item_id, name: it.item_name,
+      price: it.price, cost: it.cost || 0, qty: it.qty,
+      variantId: it.variantId, size: it.size || '', color: it.color || ''
+    }));
+    renderBillItems();
+
+    document.getElementById('billTitle').textContent = 'Edit Invoice ' + inv.invoice_no;
+    document.getElementById('cancelEditBtn').style.display = 'block';
+
+    currentPage = 'newbill';
+    document.querySelectorAll('[id^="page-"]').forEach(p => p.style.display = 'none');
+    document.getElementById('page-newbill').style.display = 'block';
+    document.querySelectorAll('.nav a').forEach(a => a.classList.remove('active'));
+    document.querySelectorAll('.nav a')[1].classList.add('active');
+    document.getElementById('sidebar').classList.remove('open');
+    toast('✏️ Editing ' + inv.invoice_no);
+  } catch (e) {
+    toast('❌ ' + e.message, 'error');
+  }
+}
+
 // ============ DELIVERY ============
 function renderDelivery(inv) {
-  const deliveries = inv.filter(i => i.needsDelivery);
+  const deliveries = inv.filter(i => i.needsDelivery === true);
+
   if (!deliveries.length) {
-    document.getElementById('delTable').innerHTML = '<tr><td colspan="8"><div class="empty"><div class="icon">🚚</div>No deliveries</div></td></tr>';
+    document.getElementById('delTable').innerHTML =
+      '<tr><td colspan="8"><div class="empty"><div class="icon">🚚</div>No delivery invoices.<br><small>Delivery checkbox ✅ දාලා invoice හදන ඒවා විතරයි මෙතන.</small></div></td></tr>';
     return;
   }
+
   const sc = { pending: 'pending', out_for_delivery: 'delivered', delivered: 'paid' };
+
   document.getElementById('delTable').innerHTML = deliveries.map(i => `
     <tr>
       <td>${i.invoice_no}</td>
       <td>${i.customer_name || '-'}</td>
-      <td>${i.delivery_area || '-'}</td>
-      <td>${i.delivery_address || '-'}</td>
+      <td>${i.recipient_name || i.customer_name || '-'}<br><small style="color:var(--gray)">${i.recipient_phone || i.customer_phone || '-'}</small></td>
+      <td>${i.delivery_area || '-'}<br><small>${i.recipient_address || i.delivery_address || i.customer_address || '-'}</small></td>
       <td>${fmt(i.delivery_fee)}</td>
       <td>${fmt(i.balance)} due</td>
       <td><span class="badge badge-${sc[i.delivery_status] || 'pending'}">${(i.delivery_status || 'pending').replace(/_/g, ' ')}</span></td>
@@ -1421,7 +1516,7 @@ async function exportBackup() {
 async function restoreBackup() {
   const file = document.getElementById('restoreFile').files[0];
   if (!file) return alert('Select file');
-  if (!confirm('⚠️ Restore from "' + file.name + '"?\n\nExisting data will be merged (duplicates skipped).')) return;
+  if (!confirm('⚠️ Restore from "' + file.name + '"?\n\nExisting data merge වෙයි.')) return;
 
   const reader = new FileReader();
   reader.onload = async e => {
@@ -1451,6 +1546,7 @@ async function loadSettings() {
   document.getElementById('st_wa').value = s.whatsapp || '';
   document.getElementById('st_addr').value = s.address || '';
   document.getElementById('st_footer').value = s.receipt_footer || '';
+  document.getElementById('st_pickup').value = s.pickup_location || '';
   const logoUrl = s.logo_url || '';
   const preview = document.getElementById('logoPreview');
   const fallback = document.getElementById('logoPreviewFallback');
@@ -1503,7 +1599,8 @@ async function saveSettings() {
       brand_name: document.getElementById('st_brand').value,
       whatsapp: document.getElementById('st_wa').value,
       address: document.getElementById('st_addr').value,
-      receipt_footer: document.getElementById('st_footer').value
+      receipt_footer: document.getElementById('st_footer').value,
+      pickup_location: document.getElementById('st_pickup').value
     })
   });
   toast('✅ Saved');
