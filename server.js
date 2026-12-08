@@ -39,10 +39,14 @@ async function connectDB() {
       console.log('✅ Admin created');
     }
 
-    const settings = [
+        const settings = [
       { key: 'logo_url', value: '' },
       { key: 'brand_name', value: 'NIMNEX BRAND' },
       { key: 'whatsapp', value: '0784280074' },
+      { key: 'facebook', value: 'NIMNEX BRAND' },
+      { key: 'tiktok', value: 'NIMNEX BRAND' },
+      { key: 'instagram', value: 'NIMNEX BRAND' },
+      { key: 'website', value: '' },
       { key: 'address', value: '' },
       { key: 'receipt_footer', value: 'Thank you! Come again.' },
       { key: 'pickup_location', value: 'NIMNEX Store' }
