@@ -40,7 +40,6 @@ async function connectDB() {
     } else {
       const ok = await bcrypt.compare(adminPassword, exists.password);
       console.log('   Admin password match with env:', ok ? '✅ YES' : '❌ NO');
-      if (!ok) console.log('   ⚠️ Use /api/emergency-reset if login fails');
     }
 
     const settings = [
@@ -74,14 +73,56 @@ async function nextNo(key, prefix) {
   return prefix + String(c.seq).padStart(6, '0');
 }
 
-// Create a journal entry
 async function postJournal({ date, ref, refType, description, lines, createdBy }) {
-  const totalDebit = lines.reduce((s, l) => s + (l.debit || 0), 0);
-  const totalCredit = lines.reduce((s, l) => s + (l.credit || 0), 0);
-  if (Math.abs(totalDebit - totalCredit) > 0.01) {
-    console.warn('⚠️ Journal not balanced:', totalDebit, 'vs', totalCredit);
-  }
+  const td = lines.reduce((s, l) => s + (l.debit || 0), 0);
+  const tc = lines.reduce((s, l) => s + (l.credit || 0), 0);
+  if (Math.abs(td - tc) > 0.01) console.warn('⚠️ Journal unbalanced:', td, 'vs', tc);
   return Journal.create({ date, ref, refType, description, lines, createdBy });
+}
+
+async function restoreInvoiceStock(invoice) {
+  for (const it of invoice.items || []) {
+    const item = await Item.findById(it.item_id);
+    if (!item) continue;
+    if (it.variantId && item.variants?.id(it.variantId)) {
+      const v = item.variants.id(it.variantId);
+      v.stock = (v.stock || 0) + it.qty;
+      item.stock = (item.stock || 0) + it.qty;
+      await item.save();
+    } else {
+      await Item.findByIdAndUpdate(it.item_id, { $inc: { stock: it.qty } });
+    }
+  }
+}
+
+async function removePurchaseStock(purchase) {
+  for (const it of purchase.items || []) {
+    const item = await Item.findById(it.item_id);
+    if (!item) continue;
+    if (it.variantId && item.variants?.id(it.variantId)) {
+      const v = item.variants.id(it.variantId);
+      v.stock = Math.max(0, (v.stock || 0) - it.qty);
+      item.stock = Math.max(0, (item.stock || 0) - it.qty);
+      await item.save();
+    } else {
+      await Item.findByIdAndUpdate(it.item_id, { $inc: { stock: -it.qty } });
+    }
+  }
+}
+
+async function applyInvoiceStock(items) {
+  for (const it of items) {
+    const item = await Item.findById(it.id);
+    if (!item) continue;
+    if (it.variantId && item.variants?.id(it.variantId)) {
+      const v = item.variants.id(it.variantId);
+      v.stock = Math.max(0, (v.stock || 0) - it.qty);
+      item.stock = Math.max(0, (item.stock || 0) - it.qty);
+      await item.save();
+    } else {
+      await Item.findByIdAndUpdate(it.id, { $inc: { stock: -it.qty } });
+    }
+  }
 }
 
 // ============================================================
@@ -90,7 +131,7 @@ async function postJournal({ date, ref, refType, description, lines, createdBy }
 app.post('/api/login', async (req, res) => {
   try {
     const { username, password } = req.body;
-    console.log('🔐 Login:', username);
+    console.log('🔐 Login attempt:', username);
     if (!username || !password) return res.status(400).json({ error: 'Missing fields' });
 
     const user = await User.findOne({ username: String(username).trim() });
@@ -136,7 +177,7 @@ app.post('/api/change-password', auth, async (req, res) => {
 });
 
 // ============================================================
-// ITEMS (with variants)
+// ITEMS
 // ============================================================
 app.get('/api/items', auth, async (req, res) => {
   const items = await Item.find().sort({ createdAt: -1 }).populate('supplier', 'name phone');
@@ -146,7 +187,6 @@ app.get('/api/items', auth, async (req, res) => {
 app.post('/api/items', auth, async (req, res) => {
   try {
     const data = { ...req.body };
-    // If has variants, total stock = sum
     if (data.hasVariants && Array.isArray(data.variants)) {
       data.stock = data.variants.reduce((s, v) => s + (v.stock || 0), 0);
     }
@@ -170,8 +210,10 @@ app.put('/api/items/:id', auth, async (req, res) => {
 });
 
 app.delete('/api/items/:id', auth, async (req, res) => {
-  await Item.findByIdAndDelete(req.params.id);
-  res.json({ ok: true });
+  try {
+    await Item.findByIdAndDelete(req.params.id);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // ============================================================
@@ -190,6 +232,13 @@ app.post('/api/customers', auth, async (req, res) => {
 app.put('/api/customers/:id', auth, async (req, res) => {
   await Customer.findByIdAndUpdate(req.params.id, req.body);
   res.json({ ok: true });
+});
+
+app.delete('/api/customers/:id', auth, async (req, res) => {
+  try {
+    await Customer.findByIdAndDelete(req.params.id);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // ============================================================
@@ -211,12 +260,14 @@ app.put('/api/suppliers/:id', auth, async (req, res) => {
 });
 
 app.delete('/api/suppliers/:id', auth, async (req, res) => {
-  await Supplier.findByIdAndDelete(req.params.id);
-  res.json({ ok: true });
+  try {
+    await Supplier.findByIdAndDelete(req.params.id);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // ============================================================
-// PURCHASES (stock in from supplier)
+// PURCHASES
 // ============================================================
 app.get('/api/purchases', auth, async (req, res) => {
   const list = await Purchase.find().sort({ createdAt: -1 });
@@ -242,7 +293,6 @@ app.post('/api/purchases', auth, async (req, res) => {
       payment_method: payment_method || 'cash', invoice_ref, notes
     });
 
-    // Increase stock
     for (const it of items) {
       const item = await Item.findById(it.item_id);
       if (!item) continue;
@@ -256,14 +306,12 @@ app.post('/api/purchases', auth, async (req, res) => {
       }
     }
 
-    // Update supplier totals
     if (supplier_id) {
       await Supplier.findByIdAndUpdate(supplier_id, {
-        $inc: { totalPaid: paid || 0, totalOwed: (total - (paid || 0)) }
+        $inc: { totalPaid: paid || 0, totalOwed: total - (paid || 0) }
       });
     }
 
-    // Journal
     await postJournal({
       ref: purchase._id.toString(), refType: 'purchase',
       description: 'Stock purchase ' + purchase_no,
@@ -282,8 +330,94 @@ app.post('/api/purchases', auth, async (req, res) => {
   }
 });
 
+app.put('/api/purchases/:id', auth, async (req, res) => {
+  try {
+    const pur = await Purchase.findById(req.params.id);
+    if (!pur) return res.status(404).json({ error: 'Not found' });
+
+    await removePurchaseStock(pur);
+    if (pur.supplier_id) {
+      await Supplier.findByIdAndUpdate(pur.supplier_id, {
+        $inc: { totalPaid: -(pur.paid || 0), totalOwed: -(pur.balance || 0) }
+      });
+    }
+    await Journal.deleteMany({ ref: pur._id.toString() });
+
+    const { supplier_id, supplier_name, items, paid, payment_method, invoice_ref, notes } = req.body;
+    const total = items.reduce((s, i) => s + (i.qty * i.cost), 0);
+
+    pur.supplier_id = supplier_id;
+    pur.supplier_name = supplier_name;
+    pur.items = items.map(i => ({
+      item_id: i.item_id, item_name: i.item_name,
+      variantId: i.variantId, size: i.size, color: i.color,
+      qty: i.qty, cost: i.cost, total: i.qty * i.cost
+    }));
+    pur.subtotal = total;
+    pur.total = total;
+    pur.paid = paid || 0;
+    pur.balance = total - (paid || 0);
+    pur.payment_method = payment_method || 'cash';
+    pur.invoice_ref = invoice_ref;
+    pur.notes = notes;
+    await pur.save();
+
+    for (const it of items) {
+      const item = await Item.findById(it.item_id);
+      if (!item) continue;
+      if (it.variantId && item.variants?.id(it.variantId)) {
+        const v = item.variants.id(it.variantId);
+        v.stock = (v.stock || 0) + it.qty;
+        item.stock = (item.stock || 0) + it.qty;
+        await item.save();
+      } else {
+        await Item.findByIdAndUpdate(it.item_id, { $inc: { stock: it.qty } });
+      }
+    }
+
+    if (supplier_id) {
+      await Supplier.findByIdAndUpdate(supplier_id, {
+        $inc: { totalPaid: paid || 0, totalOwed: total - (paid || 0) }
+      });
+    }
+
+    await postJournal({
+      ref: pur._id.toString(), refType: 'purchase',
+      description: 'Purchase (edited) ' + pur.purchase_no,
+      lines: [
+        { account: 'Inventory', debit: total, credit: 0 },
+        { account: 'Cash/Bank', debit: 0, credit: paid || 0 },
+        { account: 'Payable - ' + (supplier_name || 'Supplier'), debit: 0, credit: total - (paid || 0) }
+      ],
+      createdBy: req.user.username
+    });
+
+    res.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.delete('/api/purchases/:id', auth, async (req, res) => {
+  try {
+    const pur = await Purchase.findById(req.params.id);
+    if (!pur) return res.status(404).json({ error: 'Not found' });
+
+    await removePurchaseStock(pur);
+    if (pur.supplier_id) {
+      await Supplier.findByIdAndUpdate(pur.supplier_id, {
+        $inc: { totalPaid: -(pur.paid || 0), totalOwed: -(pur.balance || 0) }
+      });
+    }
+    await Journal.deleteMany({ ref: pur._id.toString() });
+    await Purchase.findByIdAndDelete(req.params.id);
+    res.json({ ok: true, message: 'Purchase deleted + stock reduced' });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
 // ============================================================
-// INVOICES (with pay-now / cod / credit)
+// INVOICES
 // ============================================================
 app.get('/api/invoices', auth, async (req, res) => {
   const list = await Invoice.find().sort({ createdAt: -1 }).limit(500);
@@ -333,21 +467,8 @@ app.post('/api/invoices', auth, async (req, res) => {
       delivery_date, notes
     });
 
-    // Decrease stock
-    for (const it of items) {
-      const item = await Item.findById(it.id);
-      if (!item) continue;
-      if (it.variantId && item.variants?.id(it.variantId)) {
-        const v = item.variants.id(it.variantId);
-        v.stock = Math.max(0, (v.stock || 0) - it.qty);
-        item.stock = Math.max(0, (item.stock || 0) - it.qty);
-        await item.save();
-      } else {
-        await Item.findByIdAndUpdate(it.id, { $inc: { stock: -it.qty } });
-      }
-    }
+    await applyInvoiceStock(items);
 
-    // Journal: Sales
     await postJournal({
       ref: invoice._id.toString(), refType: 'invoice',
       description: 'Sale ' + invoice_no + ' to ' + (customer_name || 'Walk-in'),
@@ -368,12 +489,92 @@ app.post('/api/invoices', auth, async (req, res) => {
   }
 });
 
+app.put('/api/invoices/:id', auth, async (req, res) => {
+  try {
+    const inv = await Invoice.findById(req.params.id);
+    if (!inv) return res.status(404).json({ error: 'Invoice not found' });
+
+    await restoreInvoiceStock(inv);
+    await Journal.deleteMany({ ref: inv._id.toString() });
+
+    const {
+      customer_id, customer_name, customer_phone, customer_address,
+      items, discount, paid, payment_method, payment_type,
+      delivery_address, delivery_status, notes
+    } = req.body;
+
+    if (!items || !items.length) return res.status(400).json({ error: 'No items' });
+
+    const subtotal = items.reduce((s, i) => s + (i.price * i.qty), 0);
+    const totalCost = items.reduce((s, i) => s + ((i.cost || 0) * i.qty), 0);
+    const total = subtotal - (discount || 0);
+    const balance = total - (paid || 0);
+    const profit = total - totalCost;
+
+    inv.customer_id = customer_id || null;
+    inv.customer_name = customer_name;
+    inv.customer_phone = customer_phone;
+    inv.customer_address = customer_address;
+    inv.items = items.map(it => ({
+      item_id: it.id, item_name: it.name,
+      variantId: it.variantId, size: it.size, color: it.color,
+      qty: it.qty, price: it.price, cost: it.cost || 0,
+      total: it.price * it.qty
+    }));
+    inv.subtotal = subtotal;
+    inv.discount = discount || 0;
+    inv.total = total;
+    inv.totalCost = totalCost;
+    inv.profit = profit;
+    inv.paid = paid || 0;
+    inv.balance = balance;
+    inv.payment_method = payment_method || 'cash';
+    inv.payment_type = payment_type || 'pay_now';
+    inv.status = balance <= 0 ? 'paid' : 'pending';
+    inv.delivery_status = delivery_status || inv.delivery_status;
+    inv.delivery_address = delivery_address || customer_address;
+    inv.notes = notes || '';
+    await inv.save();
+
+    await applyInvoiceStock(items);
+
+    await postJournal({
+      ref: inv._id.toString(), refType: 'invoice',
+      description: 'Sale (edited) ' + inv.invoice_no + ' to ' + (customer_name || 'Walk-in'),
+      lines: [
+        { account: 'Cash/Bank', debit: paid || 0, credit: 0 },
+        { account: 'Receivable', debit: total - (paid || 0), credit: 0 },
+        { account: 'Sales', debit: 0, credit: total },
+        { account: 'COGS', debit: totalCost, credit: 0 },
+        { account: 'Inventory', debit: 0, credit: totalCost }
+      ],
+      createdBy: req.user.username
+    });
+
+    res.json({ ok: true, profit });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.delete('/api/invoices/:id', auth, async (req, res) => {
+  try {
+    const inv = await Invoice.findById(req.params.id);
+    if (!inv) return res.status(404).json({ error: 'Invoice not found' });
+
+    await restoreInvoiceStock(inv);
+    await Journal.deleteMany({ ref: inv._id.toString() });
+    await Invoice.findByIdAndDelete(req.params.id);
+    res.json({ ok: true, message: 'Invoice deleted + stock restored' });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
 app.put('/api/invoices/:id/delivery', auth, async (req, res) => {
   await Invoice.findByIdAndUpdate(req.params.id, { delivery_status: req.body.delivery_status });
   res.json({ ok: true });
 });
 
-// Receive payment against an invoice
 app.put('/api/invoices/:id/payment', auth, async (req, res) => {
   try {
     const inv = await Invoice.findById(req.params.id);
@@ -424,6 +625,40 @@ app.post('/api/expenses', auth, async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
+app.put('/api/expenses/:id', auth, async (req, res) => {
+  try {
+    const exp = await Expense.findById(req.params.id);
+    if (!exp) return res.status(404).json({ error: 'Not found' });
+
+    Object.assign(exp, req.body);
+    await exp.save();
+
+    await Journal.deleteMany({ ref: exp._id.toString() });
+    await postJournal({
+      ref: exp._id.toString(), refType: 'expense',
+      description: 'Expense (edited): ' + exp.title,
+      lines: [
+        { account: 'Expense - ' + (exp.category || 'Other'), debit: exp.amount, credit: 0 },
+        { account: 'Cash/Bank', debit: 0, credit: exp.amount }
+      ],
+      createdBy: req.user.username
+    });
+
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.delete('/api/expenses/:id', auth, async (req, res) => {
+  try {
+    const exp = await Expense.findById(req.params.id);
+    if (!exp) return res.status(404).json({ error: 'Not found' });
+
+    await Journal.deleteMany({ ref: exp._id.toString() });
+    await Expense.findByIdAndDelete(req.params.id);
+    res.json({ ok: true, message: 'Expense deleted + journal removed' });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
 // ============================================================
 // JOURNAL
 // ============================================================
@@ -443,8 +678,15 @@ app.post('/api/journal', auth, async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
+app.delete('/api/journal/:id', auth, async (req, res) => {
+  try {
+    await Journal.findByIdAndDelete(req.params.id);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
 // ============================================================
-// STATS (with profit breakdown)
+// STATS + REPORTS
 // ============================================================
 app.get('/api/stats', auth, async (req, res) => {
   try {
@@ -487,13 +729,10 @@ app.get('/api/stats', auth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// Profit report (daily)
 app.get('/api/reports/daily-profit', auth, async (req, res) => {
   try {
-    const days = 30;
     const since = new Date();
-    since.setDate(since.getDate() - days);
-
+    since.setDate(since.getDate() - 30);
     const data = await Invoice.aggregate([
       { $match: { createdAt: { $gte: since } } },
       { $group: {
@@ -506,6 +745,58 @@ app.get('/api/reports/daily-profit', auth, async (req, res) => {
     ]);
     res.json(data);
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ============================================================
+// GLOBAL REFRESH — one-shot reload everything
+// ============================================================
+app.get('/api/refresh-all', auth, async (req, res) => {
+  try {
+    const [stats, invoices, items, customers, suppliers, purchases, expenses, journal] =
+      await Promise.all([
+        (async () => {
+          const [invCount, salesAgg, balAgg, lowStock, cogsAgg, profitAgg, expAgg, pendingDel] =
+            await Promise.all([
+              Invoice.countDocuments(),
+              Invoice.aggregate([{ $group: { _id: null, t: { $sum: '$total' } } }]),
+              Invoice.aggregate([{ $group: { _id: null, b: { $sum: '$balance' } } }]),
+              Item.countDocuments({ stock: { $lte: 5 } }),
+              Invoice.aggregate([{ $group: { _id: null, c: { $sum: '$totalCost' } } }]),
+              Invoice.aggregate([{ $group: { _id: null, p: { $sum: '$profit' } } }]),
+              Expense.aggregate([{ $group: { _id: null, e: { $sum: '$amount' } } }]),
+              Invoice.countDocuments({ delivery_status: 'pending' })
+            ]);
+          const ts = salesAgg[0]?.t || 0;
+          const gp = profitAgg[0]?.p || 0;
+          const te = expAgg[0]?.e || 0;
+          return {
+            total_invoices: invCount,
+            total_sales: ts,
+            total_balance: balAgg[0]?.b || 0,
+            low_stock: lowStock,
+            total_cogs: cogsAgg[0]?.c || 0,
+            gross_profit: gp,
+            total_expenses: te,
+            net_profit: gp - te,
+            pending_delivery: pendingDel,
+            supplier_count: await Supplier.countDocuments(),
+            customer_count: await Customer.countDocuments()
+          };
+        })(),
+        Invoice.find().sort({ createdAt: -1 }).limit(500),
+        Item.find().sort({ createdAt: -1 }).populate('supplier', 'name phone'),
+        Customer.find().sort({ createdAt: -1 }),
+        Supplier.find().sort({ createdAt: -1 }),
+        Purchase.find().sort({ createdAt: -1 }),
+        Expense.find().sort({ createdAt: -1 }),
+        Journal.find().sort({ createdAt: -1 }).limit(500)
+      ]);
+
+    res.json({ stats, invoices, items, customers, suppliers, purchases, expenses, journal });
+  } catch (e) {
+    console.error('Refresh error:', e);
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // ============================================================
@@ -561,7 +852,7 @@ app.get('/api/health', (req, res) => {
 connectDB().then(() => {
   app.listen(PORT, () => {
     console.log('==========================================');
-    console.log(`✅ NIMNEX POS v3.0 running on port ${PORT}`);
+    console.log(`✅ NIMNEX POS v3.1 running on port ${PORT}`);
     console.log('==========================================');
   });
 });
