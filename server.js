@@ -50,6 +50,17 @@ async function connectDB() {
     for (const s of settings) {
       await Setting.updateOne({ key: s.key }, { $setOnInsert: s }, { upsert: true });
     }
+
+    // Migrate old invoices: add needsDelivery + delivery_status fields
+    const migResult = await Invoice.updateMany(
+      { needsDelivery: { $exists: false } },
+      { $set: { needsDelivery: false, delivery_status: 'not_required' } }
+    );
+    if (migResult.modifiedCount > 0) {
+      console.log('✅ Migrated', migResult.modifiedCount, 'old invoices (delivery = not_required)');
+    }
+
+    console.log('✅ System ready');
   } catch (err) {
     console.error('❌ MongoDB failed:', err);
     process.exit(1);
@@ -417,7 +428,7 @@ app.delete('/api/purchases/:id', auth, async (req, res) => {
 });
 
 // ============================================================
-// INVOICES
+// INVOICES (WITH ITEM-LEVEL DELIVERY)
 // ============================================================
 app.get('/api/invoices', auth, async (req, res) => {
   const list = await Invoice.find().sort({ createdAt: -1 }).limit(500);
@@ -437,7 +448,7 @@ app.post('/api/invoices', auth, async (req, res) => {
     const {
       customer_id, customer_name, customer_phone, customer_address,
       items, discount, paid, payment_method, payment_type,
-      delivery_address, delivery_date, notes
+      needsDelivery, delivery_address, delivery_date, notes
     } = req.body;
 
     if (!items || !items.length) return res.status(400).json({ error: 'No items' });
@@ -449,21 +460,26 @@ app.post('/api/invoices', auth, async (req, res) => {
     const profit = total - totalCost;
     const invoice_no = await nextNo('invoice', 'NIM-');
 
+    const hasDeliveryItem = items.some(it => it.needsDelivery === true);
+    const invoiceNeedsDelivery = needsDelivery === true || hasDeliveryItem;
+
     const invoice = await Invoice.create({
       invoice_no, customer_id, customer_name, customer_phone, customer_address,
       items: items.map(it => ({
         item_id: it.id, item_name: it.name,
         variantId: it.variantId, size: it.size, color: it.color,
         qty: it.qty, price: it.price, cost: it.cost || 0,
-        total: it.price * it.qty
+        total: it.price * it.qty,
+        needsDelivery: it.needsDelivery === true
       })),
       subtotal, discount: discount || 0, total,
       paid: paid || 0, balance, totalCost, profit,
       payment_method: payment_method || 'cash',
       payment_type: payment_type || 'pay_now',
       status: balance <= 0 ? 'paid' : 'pending',
-      delivery_status: 'pending',
-      delivery_address: delivery_address || customer_address,
+      needsDelivery: invoiceNeedsDelivery,
+      delivery_status: invoiceNeedsDelivery ? 'pending' : 'not_required',
+      delivery_address: invoiceNeedsDelivery ? (delivery_address || customer_address) : '',
       delivery_date, notes
     });
 
@@ -482,7 +498,7 @@ app.post('/api/invoices', auth, async (req, res) => {
       createdBy: req.user.username
     });
 
-    res.json({ id: invoice._id, invoice_no, profit });
+    res.json({ id: invoice._id, invoice_no, profit, needsDelivery: invoiceNeedsDelivery });
   } catch (e) {
     console.error(e);
     res.status(400).json({ error: e.message });
@@ -500,7 +516,7 @@ app.put('/api/invoices/:id', auth, async (req, res) => {
     const {
       customer_id, customer_name, customer_phone, customer_address,
       items, discount, paid, payment_method, payment_type,
-      delivery_address, delivery_status, notes
+      needsDelivery, delivery_address, delivery_status, notes
     } = req.body;
 
     if (!items || !items.length) return res.status(400).json({ error: 'No items' });
@@ -511,6 +527,9 @@ app.put('/api/invoices/:id', auth, async (req, res) => {
     const balance = total - (paid || 0);
     const profit = total - totalCost;
 
+    const hasDeliveryItem = items.some(it => it.needsDelivery === true);
+    const invoiceNeedsDelivery = needsDelivery === true || hasDeliveryItem;
+
     inv.customer_id = customer_id || null;
     inv.customer_name = customer_name;
     inv.customer_phone = customer_phone;
@@ -519,7 +538,8 @@ app.put('/api/invoices/:id', auth, async (req, res) => {
       item_id: it.id, item_name: it.name,
       variantId: it.variantId, size: it.size, color: it.color,
       qty: it.qty, price: it.price, cost: it.cost || 0,
-      total: it.price * it.qty
+      total: it.price * it.qty,
+      needsDelivery: it.needsDelivery === true
     }));
     inv.subtotal = subtotal;
     inv.discount = discount || 0;
@@ -531,8 +551,11 @@ app.put('/api/invoices/:id', auth, async (req, res) => {
     inv.payment_method = payment_method || 'cash';
     inv.payment_type = payment_type || 'pay_now';
     inv.status = balance <= 0 ? 'paid' : 'pending';
-    inv.delivery_status = delivery_status || inv.delivery_status;
-    inv.delivery_address = delivery_address || customer_address;
+    inv.needsDelivery = invoiceNeedsDelivery;
+    inv.delivery_status = invoiceNeedsDelivery
+      ? (delivery_status || inv.delivery_status || 'pending')
+      : 'not_required';
+    inv.delivery_address = invoiceNeedsDelivery ? (delivery_address || customer_address) : '';
     inv.notes = notes || '';
     await inv.save();
 
@@ -551,7 +574,7 @@ app.put('/api/invoices/:id', auth, async (req, res) => {
       createdBy: req.user.username
     });
 
-    res.json({ ok: true, profit });
+    res.json({ ok: true, profit, needsDelivery: invoiceNeedsDelivery });
   } catch (e) {
     console.error(e);
     res.status(400).json({ error: e.message });
@@ -571,8 +594,17 @@ app.delete('/api/invoices/:id', auth, async (req, res) => {
 });
 
 app.put('/api/invoices/:id/delivery', auth, async (req, res) => {
-  await Invoice.findByIdAndUpdate(req.params.id, { delivery_status: req.body.delivery_status });
-  res.json({ ok: true });
+  try {
+    const inv = await Invoice.findById(req.params.id);
+    if (!inv) return res.status(404).json({ error: 'Not found' });
+    if (!inv.needsDelivery) {
+      return res.status(400).json({ error: 'This invoice has no delivery' });
+    }
+    await Invoice.findByIdAndUpdate(req.params.id, {
+      delivery_status: req.body.delivery_status
+    });
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 app.put('/api/invoices/:id/payment', auth, async (req, res) => {
@@ -702,7 +734,10 @@ app.get('/api/stats', auth, async (req, res) => {
       Invoice.aggregate([{ $group: { _id: null, c: { $sum: '$totalCost' } } }]),
       Invoice.aggregate([{ $group: { _id: null, p: { $sum: '$profit' } } }]),
       Expense.aggregate([{ $group: { _id: null, e: { $sum: '$amount' } } }]),
-      Invoice.countDocuments({ delivery_status: 'pending' }),
+      Invoice.countDocuments({
+        needsDelivery: true,
+        delivery_status: { $in: ['pending', 'out_for_delivery'] }
+      }),
       Supplier.countDocuments(),
       Customer.countDocuments()
     ]);
@@ -748,7 +783,7 @@ app.get('/api/reports/daily-profit', auth, async (req, res) => {
 });
 
 // ============================================================
-// GLOBAL REFRESH — one-shot reload everything
+// GLOBAL REFRESH
 // ============================================================
 app.get('/api/refresh-all', auth, async (req, res) => {
   try {
@@ -764,7 +799,10 @@ app.get('/api/refresh-all', auth, async (req, res) => {
               Invoice.aggregate([{ $group: { _id: null, c: { $sum: '$totalCost' } } }]),
               Invoice.aggregate([{ $group: { _id: null, p: { $sum: '$profit' } } }]),
               Expense.aggregate([{ $group: { _id: null, e: { $sum: '$amount' } } }]),
-              Invoice.countDocuments({ delivery_status: 'pending' })
+              Invoice.countDocuments({
+                needsDelivery: true,
+                delivery_status: { $in: ['pending', 'out_for_delivery'] }
+              })
             ]);
           const ts = salesAgg[0]?.t || 0;
           const gp = profitAgg[0]?.p || 0;
@@ -852,7 +890,7 @@ app.get('/api/health', (req, res) => {
 connectDB().then(() => {
   app.listen(PORT, () => {
     console.log('==========================================');
-    console.log(`✅ NIMNEX POS v3.1 running on port ${PORT}`);
+    console.log(`✅ NIMNEX POS v3.2 running on port ${PORT}`);
     console.log('==========================================');
   });
 });
