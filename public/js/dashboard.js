@@ -1,5 +1,5 @@
 // ============================================================
-// NIMNEX POS v3.3 — Dashboard JS
+// NIMNEX POS v3.4 — Dashboard JS
 // ============================================================
 const token = localStorage.getItem('token');
 if (!token) location.href = '/';
@@ -46,9 +46,9 @@ async function refreshAll(silent) {
   try {
     const r = await fetch(API + '/refresh-all', { headers: H });
     DATA = await r.json();
-    itemsCache = DATA.items;
-    customersCache = DATA.customers;
-    suppliersCache = DATA.suppliers;
+    itemsCache = DATA.items || [];
+    customersCache = DATA.customers || [];
+    suppliersCache = DATA.suppliers || [];
     renderCurrentPage();
     if (!silent) toast('✅ System updated');
   } catch (e) {
@@ -58,15 +58,16 @@ async function refreshAll(silent) {
 }
 
 function renderCurrentPage() {
-  if (currentPage === 'dash') renderDashboard(DATA.stats, DATA.invoices);
-  else if (currentPage === 'invoices') renderInvoices(DATA.invoices);
-  else if (currentPage === 'items') renderItems(DATA.items);
-  else if (currentPage === 'customers') renderCustomers(DATA.customers);
-  else if (currentPage === 'suppliers') renderSuppliers(DATA.suppliers);
-  else if (currentPage === 'purchases') renderPurchases(DATA.purchases);
-  else if (currentPage === 'delivery') renderDelivery(DATA.invoices);
-  else if (currentPage === 'journal') renderJournal(DATA.journal);
-  else if (currentPage === 'expenses') renderExpenses(DATA.expenses);
+  if (currentPage === 'dash') renderDashboard(DATA.stats, DATA.invoices || []);
+  else if (currentPage === 'invoices') renderInvoices(DATA.invoices || []);
+  else if (currentPage === 'items') renderItems(DATA.items || []);
+  else if (currentPage === 'customers') renderCustomers(DATA.customers || []);
+  else if (currentPage === 'suppliers') renderSuppliers(DATA.suppliers || []);
+  else if (currentPage === 'purchases') renderPurchases(DATA.purchases || []);
+  else if (currentPage === 'delivery') renderDelivery(DATA.invoices || []);
+  else if (currentPage === 'journal') renderJournal(DATA.journal || []);
+  else if (currentPage === 'expenses') renderExpenses(DATA.expenses || []);
+  // Money page is loaded separately by loadMoney()
 }
 
 // ============================================================
@@ -90,20 +91,23 @@ function showPage(page, el) {
 // DASHBOARD
 // ============================================================
 function renderDashboard(s, inv) {
-  if (!s) return;
+  if (!s) {
+    document.getElementById('statsGrid').innerHTML = '<div class="stat-card"><h4>Loading...</h4></div>';
+    return;
+  }
   document.getElementById('statsGrid').innerHTML = `
-    <div class="stat-card"><h4>Total Invoices</h4><div class="val">${s.total_invoices}</div></div>
+    <div class="stat-card"><h4>Total Invoices</h4><div class="val">${s.total_invoices || 0}</div></div>
     <div class="stat-card red"><h4>Total Sales</h4><div class="val red">${fmt(s.total_sales)}</div></div>
     <div class="stat-card"><h4>Gross Profit</h4><div class="val gold">${fmt(s.gross_profit)}</div></div>
     <div class="stat-card red"><h4>Expenses</h4><div class="val red">${fmt(s.total_expenses)}</div></div>
     <div class="stat-card green"><h4>Net Profit</h4><div class="val green" style="font-size:22px">${fmt(s.net_profit)}</div></div>
     <div class="stat-card"><h4>Pending Balance</h4><div class="val gold">${fmt(s.total_balance)}</div></div>
-    <div class="stat-card red"><h4>Low Stock</h4><div class="val red">${s.low_stock}</div></div>
-    <div class="stat-card"><h4>Pending Delivery</h4><div class="val gold">${s.pending_delivery}</div></div>
-    <div class="stat-card"><h4>Suppliers</h4><div class="val">${s.supplier_count}</div></div>
-    <div class="stat-card"><h4>Customers</h4><div class="val">${s.customer_count}</div></div>
+    <div class="stat-card red"><h4>Low Stock</h4><div class="val red">${s.low_stock || 0}</div></div>
+    <div class="stat-card"><h4>Pending Delivery</h4><div class="val gold">${s.pending_delivery || 0}</div></div>
+    <div class="stat-card"><h4>Suppliers</h4><div class="val">${s.supplier_count || 0}</div></div>
+    <div class="stat-card"><h4>Customers</h4><div class="val">${s.customer_count || 0}</div></div>
   `;
-  document.getElementById('recentInv').innerHTML = inv.slice(0, 5).map(i => `
+  document.getElementById('recentInv').innerHTML = (inv || []).slice(0, 5).map(i => `
     <tr><td>${i.invoice_no}</td><td>${i.customer_name || '-'}</td>
     <td>${fmt(i.total)}</td><td style="color:var(--gold)">${fmt(i.profit)}</td>
     <td>${fmt(i.balance)}</td>
@@ -117,7 +121,7 @@ async function loadProfitChart() {
     const data = await fetch(API + '/reports/daily-profit', { headers: H }).then(r => r.json());
     const el = document.getElementById('profitChart');
     if (!el) return;
-    if (!data.length) {
+    if (!Array.isArray(data) || !data.length) {
       el.innerHTML = '<div class="empty"><div class="icon">📊</div>No sales data yet</div>';
       return;
     }
@@ -822,80 +826,115 @@ async function updateDelivery(id, val) {
 // MONEY MANAGEMENT
 // ============================================================
 async function loadMoney() {
-  await loadMoneyBalances();
-  await loadMoneySummary();
-  await loadDailyFlow();
+  const balanceEl = document.getElementById('moneyBalances');
+  if (balanceEl) balanceEl.innerHTML = '<div class="stat-card"><h4>Loading balances...</h4><div class="val">⏳</div></div>';
+
+  try {
+    await loadMoneyBalances();
+  } catch (e) { console.error('Balances:', e); }
+
+  try {
+    await loadMoneySummary();
+  } catch (e) { console.error('Summary:', e); }
+
+  try {
+    await loadDailyFlow();
+  } catch (e) { console.error('Daily flow:', e); }
 }
 
 async function loadMoneyBalances() {
-  try {
-    const b = await fetch(API + '/money/balances', { headers: H }).then(r => r.json());
-    document.getElementById('moneyBalances').innerHTML = `
-      <div class="stat-card green"><h4>💵 Cash</h4><div class="val green">${fmt(b.cash?.total)}</div></div>
-      <div class="stat-card"><h4>🏦 Bank</h4><div class="val gold">${fmt(b.bank?.total)}</div></div>
-      <div class="stat-card"><h4>📥 Receivable</h4><div class="val">${fmt(b.receivable?.total)}</div></div>
-      <div class="stat-card red"><h4>📤 Payable</h4><div class="val red">${fmt(b.payable?.total)}</div></div>
-      <div class="stat-card"><h4>📦 Inventory</h4><div class="val">${fmt(b.inventory?.total)}</div></div>
-      <div class="stat-card"><h4>💼 Capital</h4><div class="val gold">${fmt(b.capital?.total)}</div></div>
-    `;
-  } catch (e) { console.error(e); }
+  const res = await fetch(API + '/money/balances', { headers: H });
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`Balances API ${res.status}: ${txt.substring(0, 100)}`);
+  }
+  const b = await res.json();
+
+  document.getElementById('moneyBalances').innerHTML = `
+    <div class="stat-card green"><h4>💵 Cash</h4><div class="val green">${fmt(b.cash?.total)}</div></div>
+    <div class="stat-card"><h4>🏦 Bank</h4><div class="val gold">${fmt(b.bank?.total)}</div></div>
+    <div class="stat-card"><h4>📥 Receivable</h4><div class="val">${fmt(b.receivable?.total)}</div></div>
+    <div class="stat-card red"><h4>📤 Payable</h4><div class="val red">${fmt(b.payable?.total)}</div></div>
+    <div class="stat-card"><h4>📦 Inventory</h4><div class="val">${fmt(b.inventory?.total)}</div></div>
+    <div class="stat-card"><h4>💼 Capital</h4><div class="val gold">${fmt(b.capital?.total)}</div></div>
+  `;
 }
 
 async function loadMoneySummary() {
-  try {
-    const s = await fetch(API + '/money/summary?days=30', { headers: H }).then(r => r.json());
-    document.getElementById('moneySummary').innerHTML = `
-      <div class="stat-card green"><h4>💰 Money In (30d)</h4><div class="val green">${fmt(s.totalIn)}</div></div>
-      <div class="stat-card red"><h4>💸 Money Out (30d)</h4><div class="val red">${fmt(s.totalOut)}</div></div>
-      <div class="stat-card ${s.netFlow >= 0 ? 'green' : 'red'}"><h4>${s.netFlow >= 0 ? '✅' : '⚠️'} Net Flow</h4><div class="val ${s.netFlow >= 0 ? 'green' : 'red'}">${fmt(s.netFlow)}</div></div>
-    `;
+  const res = await fetch(API + '/money/summary?days=30', { headers: H });
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`Summary API ${res.status}: ${txt.substring(0, 100)}`);
+  }
+  const s = await res.json();
 
-    const tx = s.transactions || [];
-    if (!tx.length) {
-      document.getElementById('cashTxTable').innerHTML =
-        '<tr><td colspan="6"><div class="empty"><div class="icon">💵</div>No transactions</div></td></tr>';
-      return;
-    }
-    document.getElementById('cashTxTable').innerHTML = tx.slice(0, 30).map(t => `
-      <tr>
-        <td>${new Date(t.date).toLocaleDateString()}</td>
-        <td>${t.description || '-'}</td>
-        <td><span class="badge badge-${t.refType === 'invoice' ? 'paid' : 'pending'}">${t.refType || '-'}</span></td>
-        <td>${t.account || '-'}</td>
-        <td style="color:var(--green)">${t.in > 0 ? fmt(t.in) : '-'}</td>
-        <td style="color:var(--red)">${t.out > 0 ? fmt(t.out) : '-'}</td>
-      </tr>`).join('');
-  } catch (e) { console.error(e); }
+  document.getElementById('moneySummary').innerHTML = `
+    <div class="stat-card green"><h4>💰 Money In (30d)</h4><div class="val green">${fmt(s.totalIn)}</div></div>
+    <div class="stat-card red"><h4>💸 Money Out (30d)</h4><div class="val red">${fmt(s.totalOut)}</div></div>
+    <div class="stat-card ${s.netFlow >= 0 ? 'green' : 'red'}"><h4>${s.netFlow >= 0 ? '✅' : '⚠️'} Net Flow</h4><div class="val ${s.netFlow >= 0 ? 'green' : 'red'}">${fmt(s.netFlow)}</div></div>
+  `;
+
+  const tx = s.transactions || [];
+  if (!tx.length) {
+    document.getElementById('cashTxTable').innerHTML =
+      '<tr><td colspan="6"><div class="empty"><div class="icon">💵</div>No transactions yet. Create an invoice or add capital to see transactions.</div></td></tr>';
+    return;
+  }
+  document.getElementById('cashTxTable').innerHTML = tx.slice(0, 30).map(t => `
+    <tr>
+      <td>${new Date(t.date).toLocaleDateString()}</td>
+      <td>${t.description || '-'}</td>
+      <td><span class="badge badge-${t.refType === 'invoice' ? 'paid' : 'pending'}">${t.refType || '-'}</span></td>
+      <td>${t.account || '-'}</td>
+      <td style="color:var(--green)">${t.in > 0 ? fmt(t.in) : '-'}</td>
+      <td style="color:var(--red)">${t.out > 0 ? fmt(t.out) : '-'}</td>
+    </tr>`).join('');
 }
 
 async function loadDailyFlow() {
-  try {
-    const data = await fetch(API + '/money/daily-flow?days=30', { headers: H }).then(r => r.json());
-    const el = document.getElementById('dailyFlowChart');
-    if (!el) return;
-    if (!data.length) {
-      el.innerHTML = '<div class="empty"><div class="icon">📊</div>No flow data</div>';
-      return;
-    }
-    const maxIn = Math.max(...data.map(d => d.in), 1);
-    const maxOut = Math.max(...data.map(d => d.out), 1);
-    const max = Math.max(maxIn, maxOut);
-    el.innerHTML = `
-      <div style="display:flex;align-items:flex-end;gap:6px;height:200px;padding:10px;min-width:${data.length * 40}px">
-        ${data.map(d => `
-          <div style="flex:1;min-width:32px;display:flex;flex-direction:column;align-items:center;gap:2px">
-            <div style="display:flex;gap:2px;align-items:flex-end;height:170px">
-              <div style="background:var(--green);height:${(d.in / max * 160) || 2}px;width:14px;border-radius:2px 2px 0 0;min-height:2px" title="In: ${d.in}"></div>
-              <div style="background:var(--red);height:${(d.out / max * 160) || 2}px;width:14px;border-radius:2px 2px 0 0;min-height:2px" title="Out: ${d.out}"></div>
-            </div>
-            <div style="font-size:9px;color:#888;writing-mode:vertical-rl;height:40px">${d.date.slice(5)}</div>
-          </div>`).join('')}
-      </div>
-      <div style="display:flex;gap:15px;justify-content:center;padding:10px">
-        <div><span style="display:inline-block;width:12px;height:12px;background:var(--green);border-radius:2px;margin-right:5px"></span>In</div>
-        <div><span style="display:inline-block;width:12px;height:12px;background:var(--red);border-radius:2px;margin-right:5px"></span>Out</div>
-      </div>`;
-  } catch (e) { console.error(e); }
+  const res = await fetch(API + '/money/daily-flow?days=30', { headers: H });
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`Daily flow API ${res.status}: ${txt.substring(0, 100)}`);
+  }
+  const data = await res.json();
+
+  const el = document.getElementById('dailyFlowChart');
+  if (!el) return;
+  if (!data.length) {
+    el.innerHTML = '<div class="empty"><div class="icon">📊</div>No flow data</div>';
+    return;
+  }
+  const maxIn = Math.max(...data.map(d => d.in), 1);
+  const maxOut = Math.max(...data.map(d => d.out), 1);
+  const max = Math.max(maxIn, maxOut);
+  el.innerHTML = `
+    <div style="display:flex;align-items:flex-end;gap:6px;height:200px;padding:10px;min-width:${data.length * 40}px">
+      ${data.map(d => `
+        <div style="flex:1;min-width:32px;display:flex;flex-direction:column;align-items:center;gap:2px">
+          <div style="display:flex;gap:2px;align-items:flex-end;height:170px">
+            <div style="background:var(--green);height:${(d.in / max * 160) || 2}px;width:14px;border-radius:2px 2px 0 0;min-height:2px" title="In: ${d.in}"></div>
+            <div style="background:var(--red);height:${(d.out / max * 160) || 2}px;width:14px;border-radius:2px 2px 0 0;min-height:2px" title="Out: ${d.out}"></div>
+          </div>
+          <div style="font-size:9px;color:#888;writing-mode:vertical-rl;height:40px">${d.date.slice(5)}</div>
+        </div>`).join('')}
+    </div>
+    <div style="display:flex;gap:15px;justify-content:center;padding:10px">
+      <div><span style="display:inline-block;width:12px;height:12px;background:var(--green);border-radius:2px;margin-right:5px"></span>In</div>
+      <div><span style="display:inline-block;width:12px;height:12px;background:var(--red);border-radius:2px;margin-right:5px"></span>Out</div>
+    </div>`;
+}
+
+async function migrateJournalAccounts() {
+  if (!confirm('Migrate old journal entries to add account types?')) return;
+  const r = await fetch(API + '/money/migrate-accounts', { method: 'POST', headers: H });
+  const d = await r.json();
+  if (d.ok) {
+    toast(`✅ Migrated ${d.updated} journal entries`);
+    setTimeout(() => loadMoney(), 1000);
+  } else {
+    toast('❌ ' + d.error, 'error');
+  }
 }
 
 function openTransferModal() {
@@ -944,69 +983,73 @@ async function saveCapital() {
 }
 
 async function loadTrialBalance() {
-  const tb = await fetch(API + '/money/trial-balance', { headers: H }).then(r => r.json());
-  const box = document.getElementById('reportBox');
-  box.style.display = 'block';
-  box.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
-      <h3 style="margin:0">📋 Trial Balance</h3>
-      <button class="btn btn-sm btn-danger" onclick="document.getElementById('reportBox').style.display='none'">✕ Close</button>
-    </div>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Account</th><th>Type</th><th>Debit</th><th>Credit</th></tr></thead>
-      <tbody>
-        ${tb.accounts.map(a => `
-          <tr>
-            <td>${a.account}</td>
-            <td>${a.type}</td>
-            <td>${a.debit > 0 ? 'Rs ' + a.debit.toLocaleString() : '-'}</td>
-            <td>${a.credit > 0 ? 'Rs ' + a.credit.toLocaleString() : '-'}</td>
-          </tr>`).join('')}
-        <tr style="background:var(--dark2);font-weight:bold">
-          <td colspan="2">TOTAL</td>
-          <td style="color:var(--gold)">Rs ${tb.totalDebit.toLocaleString()}</td>
-          <td style="color:var(--gold)">Rs ${tb.totalCredit.toLocaleString()}</td>
-        </tr>
-      </tbody>
-    </table></div>
-    <p style="margin-top:10px;color:${tb.balanced ? 'var(--green)' : 'var(--red)'};text-align:center">
-      ${tb.balanced ? '✅ Balanced' : '⚠️ Not balanced'}
-    </p>
-  `;
-  box.scrollIntoView({ behavior: 'smooth' });
+  try {
+    const tb = await fetch(API + '/money/trial-balance', { headers: H }).then(r => r.json());
+    const box = document.getElementById('reportBox');
+    box.style.display = 'block';
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+        <h3 style="margin:0">📋 Trial Balance</h3>
+        <button class="btn btn-sm btn-danger" onclick="document.getElementById('reportBox').style.display='none'">✕ Close</button>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Account</th><th>Type</th><th>Debit</th><th>Credit</th></tr></thead>
+        <tbody>
+          ${tb.accounts.map(a => `
+            <tr>
+              <td>${a.account}</td>
+              <td>${a.type}</td>
+              <td>${a.debit > 0 ? 'Rs ' + a.debit.toLocaleString() : '-'}</td>
+              <td>${a.credit > 0 ? 'Rs ' + a.credit.toLocaleString() : '-'}</td>
+            </tr>`).join('')}
+          <tr style="background:var(--dark2);font-weight:bold">
+            <td colspan="2">TOTAL</td>
+            <td style="color:var(--gold)">Rs ${tb.totalDebit.toLocaleString()}</td>
+            <td style="color:var(--gold)">Rs ${tb.totalCredit.toLocaleString()}</td>
+          </tr>
+        </tbody>
+      </table></div>
+      <p style="margin-top:10px;color:${tb.balanced ? 'var(--green)' : 'var(--red)'};text-align:center">
+        ${tb.balanced ? '✅ Balanced' : '⚠️ Not balanced'}
+      </p>
+    `;
+    box.scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
 async function loadPnL() {
-  const p = await fetch(API + '/money/pnl', { headers: H }).then(r => r.json());
-  const box = document.getElementById('reportBox');
-  box.style.display = 'block';
-  box.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
-      <h3 style="margin:0">📈 Profit & Loss</h3>
-      <button class="btn btn-sm btn-danger" onclick="document.getElementById('reportBox').style.display='none'">✕ Close</button>
-    </div>
-    <div style="padding:20px;font-size:16px;line-height:2.5">
-      <div style="display:flex;justify-content:space-between;border-bottom:1px solid #333;padding:10px 0">
-        <span>Sales Revenue</span><b style="color:var(--green)">${fmt(p.sales)}</b>
+  try {
+    const p = await fetch(API + '/money/pnl', { headers: H }).then(r => r.json());
+    const box = document.getElementById('reportBox');
+    box.style.display = 'block';
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+        <h3 style="margin:0">📈 Profit & Loss</h3>
+        <button class="btn btn-sm btn-danger" onclick="document.getElementById('reportBox').style.display='none'">✕ Close</button>
       </div>
-      <div style="display:flex;justify-content:space-between;padding:10px 0">
-        <span>Less: COGS</span><b style="color:var(--red)">-${fmt(p.cogs)}</b>
+      <div style="padding:20px;font-size:16px;line-height:2.5">
+        <div style="display:flex;justify-content:space-between;border-bottom:1px solid #333;padding:10px 0">
+          <span>Sales Revenue</span><b style="color:var(--green)">${fmt(p.sales)}</b>
+        </div>
+        <div style="display:flex;justify-content:space-between;padding:10px 0">
+          <span>Less: COGS</span><b style="color:var(--red)">-${fmt(p.cogs)}</b>
+        </div>
+        <div style="display:flex;justify-content:space-between;border-bottom:2px solid var(--gold);padding:10px 0;font-size:18px">
+          <b>Gross Profit</b><b style="color:var(--gold)">${fmt(p.grossProfit)}</b>
+        </div>
+        <div style="display:flex;justify-content:space-between;padding:10px 0">
+          <span>Less: Operating Expenses</span><b style="color:var(--red)">-${fmt(p.expenses)}</b>
+        </div>
+        <div style="display:flex;justify-content:space-between;border-top:2px solid ${p.netProfit >= 0 ? 'var(--green)' : 'var(--red)'};padding:15px 0;font-size:22px;margin-top:10px">
+          <b>NET PROFIT</b><b style="color:${p.netProfit >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(p.netProfit)}</b>
+        </div>
+        <div style="margin-top:20px;padding:15px;background:var(--dark2);border-radius:8px;font-size:14px">
+          📦 Current Inventory Value: <b>${fmt(p.inventory)}</b>
+        </div>
       </div>
-      <div style="display:flex;justify-content:space-between;border-bottom:2px solid var(--gold);padding:10px 0;font-size:18px">
-        <b>Gross Profit</b><b style="color:var(--gold)">${fmt(p.grossProfit)}</b>
-      </div>
-      <div style="display:flex;justify-content:space-between;padding:10px 0">
-        <span>Less: Operating Expenses</span><b style="color:var(--red)">-${fmt(p.expenses)}</b>
-      </div>
-      <div style="display:flex;justify-content:space-between;border-top:2px solid ${p.netProfit >= 0 ? 'var(--green)' : 'var(--red)'};padding:15px 0;font-size:22px;margin-top:10px">
-        <b>NET PROFIT</b><b style="color:${p.netProfit >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(p.netProfit)}</b>
-      </div>
-      <div style="margin-top:20px;padding:15px;background:var(--dark2);border-radius:8px;font-size:14px">
-        📦 Current Inventory Value: <b>${fmt(p.inventory)}</b>
-      </div>
-    </div>
-  `;
-  box.scrollIntoView({ behavior: 'smooth' });
+    `;
+    box.scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
 // ============================================================
