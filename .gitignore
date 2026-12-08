@@ -1,4 +1,8 @@
-node_modules
-database.sqlite
-uploads/logo.*
+node_modules/
 .env
+uploads/*
+!uploads/.gitkeep
+database.sqlite
+backup-*.json
+*.log
+.DS_Store
