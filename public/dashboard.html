@@ -12,7 +12,7 @@
     <div class="brand">
       <img id="logo" src="/uploads/logo.jpg" style="max-width:80px;border-radius:8px;margin-bottom:10px" onerror="this.style.display='none'">
       <h2>NIMNEX <span>BRAND</span></h2>
-      <p>POS SYSTEM v3.2</p>
+      <p>POS SYSTEM v3.3</p>
     </div>
     <nav class="nav">
       <a href="#" class="active" onclick="showPage('dash',this);return false"><span class="ico">📊</span> Dashboard</a>
@@ -23,6 +23,7 @@
       <a href="#" onclick="showPage('suppliers',this);return false"><span class="ico">🏭</span> Suppliers</a>
       <a href="#" onclick="showPage('purchases',this);return false"><span class="ico">📥</span> Purchases</a>
       <a href="#" onclick="showPage('delivery',this);return false"><span class="ico">🚚</span> Delivery</a>
+      <a href="#" onclick="showPage('money',this);return false"><span class="ico">💵</span> Money</a>
       <a href="#" onclick="showPage('journal',this);return false"><span class="ico">📒</span> Journal</a>
       <a href="#" onclick="showPage('expenses',this);return false"><span class="ico">💰</span> Expenses</a>
       <a href="#" onclick="showPage('settings',this);return false"><span class="ico">⚙️</span> Settings</a>
@@ -181,12 +182,66 @@
       </div>
     </div>
 
+    <!-- MONEY MANAGEMENT -->
+    <div id="page-money" style="display:none">
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+          <h3 style="margin:0">💰 Account Balances</h3>
+          <button class="btn btn-sm btn-gold" onclick="loadMoney()">🔄 Refresh</button>
+        </div>
+        <div class="stats-grid" id="moneyBalances"></div>
+      </div>
+
+      <div class="panel">
+        <h3>📊 Cash Flow (Last 30 days)</h3>
+        <div class="stats-grid" id="moneySummary"></div>
+        <div id="dailyFlowChart" style="background:var(--dark2);border-radius:10px;padding:10px;min-height:200px;overflow-x:auto;margin-top:15px"></div>
+      </div>
+
+      <div class="panel">
+        <h3>⚡ Quick Actions</h3>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button class="btn btn-gold" onclick="openTransferModal()">🔄 Transfer (Cash ↔ Bank)</button>
+          <button class="btn btn-green" onclick="openCapitalModal('capital')">➕ Add Capital</button>
+          <button class="btn btn-danger" onclick="openCapitalModal('drawing')">➖ Owner Drawing</button>
+          <button class="btn" onclick="loadTrialBalance()">📋 Trial Balance</button>
+          <button class="btn btn-outline" onclick="loadPnL()">📈 Profit & Loss</button>
+        </div>
+      </div>
+
+      <div id="reportBox" style="display:none" class="panel"></div>
+
+      <div class="panel">
+        <h3>📋 Recent Cash Transactions</h3>
+        <div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Type</th><th>Account</th><th>Money In</th><th>Money Out</th></tr></thead><tbody id="cashTxTable"></tbody></table></div>
+      </div>
+    </div>
+
     <!-- JOURNAL -->
     <div id="page-journal" style="display:none">
       <div class="panel">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
           <h3 style="margin:0">Journal (Accounting)</h3>
           <button class="btn btn-gold" onclick="openJournalModal()">+ Manual Entry</button>
+        </div>
+        <div class="form-row" style="margin-bottom:15px">
+          <div class="form-group">
+            <label>Filter by Type</label>
+            <select id="journalFilter" onchange="renderJournal(DATA.journal)">
+              <option value="all">All Types</option>
+              <option value="invoice">Sales (Invoice)</option>
+              <option value="purchase">Purchase</option>
+              <option value="expense">Expense</option>
+              <option value="transfer">Transfer</option>
+              <option value="capital">Capital</option>
+              <option value="drawing">Drawing</option>
+              <option value="manual">Manual</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Search</label>
+            <input id="journalSearch" placeholder="Description..." oninput="renderJournal(DATA.journal)">
+          </div>
         </div>
         <div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Ref Type</th><th>Debits</th><th>Credits</th><th>Actions</th></tr></thead><tbody id="journalTable"></tbody></table></div>
       </div>
@@ -353,6 +408,59 @@
     <div class="modal-actions">
       <button class="btn btn-danger" onclick="closeModal('journalModal')">Cancel</button>
       <button class="btn" onclick="saveJournal()">Save Entry</button>
+    </div>
+  </div>
+</div>
+
+<!-- TRANSFER MODAL -->
+<div class="modal" id="transferModal">
+  <div class="modal-content">
+    <h3>🔄 Money Transfer</h3>
+    <div class="form-group">
+      <label>From Account</label>
+      <select id="tf_from">
+        <option value="Cash">Cash</option>
+        <option value="Bank">Bank</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>To Account</label>
+      <select id="tf_to">
+        <option value="Bank">Bank</option>
+        <option value="Cash">Cash</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Amount</label>
+      <input id="tf_amount" type="number" step="0.01" placeholder="0.00">
+    </div>
+    <div class="form-group">
+      <label>Description (optional)</label>
+      <input id="tf_desc" placeholder="e.g. Bank deposit">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-danger" onclick="closeModal('transferModal')">Cancel</button>
+      <button class="btn btn-gold" onclick="saveTransfer()">Transfer</button>
+    </div>
+  </div>
+</div>
+
+<!-- CAPITAL MODAL -->
+<div class="modal" id="capitalModal">
+  <div class="modal-content">
+    <h3 id="capitalTitle">💰 Capital</h3>
+    <input type="hidden" id="cap_type">
+    <div class="form-group">
+      <label>Amount</label>
+      <input id="cap_amount" type="number" step="0.01" placeholder="0.00">
+    </div>
+    <div class="form-group">
+      <label>Description (optional)</label>
+      <input id="cap_desc">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-danger" onclick="closeModal('capitalModal')">Cancel</button>
+      <button class="btn btn-gold" onclick="saveCapital()">Save</button>
     </div>
   </div>
 </div>
