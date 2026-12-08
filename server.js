@@ -22,21 +22,54 @@ app.use('/uploads', express.static('uploads'));
 
 if (!fs.existsSync('uploads')) fs.mkdirSync('uploads');
 
-// ============ DB CONNECT ============
+// ============================================================
+// ============ DB CONNECT (with diagnostics) ============
+// ============================================================
 async function connectDB() {
   try {
     await mongoose.connect(process.env.MONGODB_URI);
     console.log('✅ MongoDB connected');
+    console.log('   Database:', mongoose.connection.name);
+    console.log('   Host:', mongoose.connection.host);
 
-    // seed admin
-    const exists = await User.findOne({ username: process.env.ADMIN_USER || 'admin' });
+    // ---------- ADMIN USER CHECK ----------
+    const adminUsername = process.env.ADMIN_USER || 'admin';
+    const adminPassword = process.env.ADMIN_PASS || 'nimnex123';
+
+    console.log('\n🔍 === ADMIN USER CHECK ===');
+    console.log('   Expected username:', adminUsername);
+    console.log('   Expected password:', adminPassword);
+
+    const userCount = await User.countDocuments();
+    console.log('   Total users in DB:', userCount);
+
+    const exists = await User.findOne({ username: adminUsername });
+
     if (!exists) {
-      const hash = await bcrypt.hash(process.env.ADMIN_PASS || 'nimnex123', 10);
-      await User.create({ username: process.env.ADMIN_USER || 'admin', password: hash, role: 'admin' });
-      console.log('✅ Default admin created');
-    }
+      console.log('   ⚠️ No admin found — creating...');
+      const hash = await bcrypt.hash(adminPassword, 10);
+      const newUser = await User.create({
+        username: adminUsername,
+        password: hash,
+        role: 'admin'
+      });
+      console.log('   ✅ Default admin created:', newUser.username);
+    } else {
+      console.log('   ✅ Admin exists:', exists.username);
+      console.log('   Password hash:', exists.password.substring(0, 25) + '...');
 
-    // seed settings
+      // Test if env password matches DB hash
+      const testOk = await bcrypt.compare(adminPassword, exists.password);
+      console.log('   Test login with ADMIN_PASS:', testOk ? '✅ MATCH' : '❌ NO MATCH');
+
+      if (!testOk) {
+        console.log('   ⚠️ ADMIN_PASS env var does NOT match DB password!');
+        console.log('   ⚠️ Use /api/emergency-reset to fix, OR change ADMIN_PASS env var');
+      }
+    }
+    console.log('🔍 === END ADMIN CHECK ===\n');
+
+    // ---------- SETTINGS ----------
     const settings = [
       { key: 'logo_url', value: '/uploads/logo.jpg' },
       { key: 'brand_name', value: 'NIMNEX BRAND' },
@@ -46,6 +79,8 @@ async function connectDB() {
     for (const s of settings) {
       await Setting.updateOne({ key: s.key }, { $setOnInsert: s }, { upsert: true });
     }
+    console.log('✅ Settings ready\n');
+
   } catch (err) {
     console.error('❌ MongoDB connection failed:', err);
     process.exit(1);
@@ -74,20 +109,117 @@ async function getNextInvoiceNo() {
   return 'NIM-' + String(counter.seq).padStart(6, '0');
 }
 
-// ============ LOGIN ============
+// ============================================================
+// ============ LOGIN (with detailed logging) ============
+// ============================================================
 app.post('/api/login', async (req, res) => {
   try {
     const { username, password } = req.body;
-    const user = await User.findOne({ username });
-    if (!user) return res.status(401).json({ error: 'Invalid login' });
+
+    console.log('\n🔐 === LOGIN ATTEMPT ===');
+    console.log('   Username received:', JSON.stringify(username));
+    console.log('   Password received:', password ? '(hidden, length ' + password.length + ')' : 'MISSING');
+
+    if (!username || !password) {
+      console.log('   ❌ Missing username or password');
+      return res.status(400).json({ error: 'Username and password required' });
+    }
+
+    const user = await User.findOne({ username: String(username).trim() });
+    console.log('   User found in DB:', user ? 'YES' : 'NO');
+
+    if (!user) {
+      console.log('   ❌ No user with username:', username);
+      const all = await User.find().select('username');
+      console.log('   Available usernames:', all.map(u => u.username));
+      return res.status(401).json({ error: 'Invalid username or password' });
+    }
+
     const ok = await bcrypt.compare(password, user.password);
-    if (!ok) return res.status(401).json({ error: 'Invalid login' });
+    console.log('   Password match:', ok ? '✅ YES' : '❌ NO');
+
+    if (!ok) {
+      console.log('   ❌ Wrong password for:', username);
+      return res.status(401).json({ error: 'Invalid username or password' });
+    }
+
     const token = jwt.sign(
       { id: user._id, username: user.username },
       process.env.JWT_SECRET,
       { expiresIn: '7d' }
     );
+
+    console.log('   ✅ LOGIN SUCCESS:', username);
+    console.log('🔐 === END LOGIN ===\n');
+
     res.json({ token, username: user.username });
+
+  } catch (e) {
+    console.error('   ❌ Login error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ============================================================
+// ============ EMERGENCY PASSWORD RESET ============
+// ⚠️ TEMPORARY — remove after first successful login!
+// ============================================================
+app.post('/api/emergency-reset', async (req, res) => {
+  try {
+    const { secret, newPassword } = req.body;
+
+    if (secret !== 'nimnex-reset-2024') {
+      console.log('❌ Emergency reset: wrong secret');
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    if (!newPassword || newPassword.length < 4) {
+      return res.status(400).json({ error: 'Password must be at least 4 characters' });
+    }
+
+    const adminUsername = process.env.ADMIN_USER || 'admin';
+    const hash = await bcrypt.hash(newPassword, 10);
+
+    const result = await User.findOneAndUpdate(
+      { username: adminUsername },
+      { password: hash },
+      { upsert: true, new: true }
+    );
+
+    console.log('🔐 EMERGENCY RESET — password changed for:', result.username);
+    res.json({
+      ok: true,
+      message: 'Password reset for ' + result.username,
+      hint: 'Now login with username: ' + result.username + ' and your new password'
+    });
+  } catch (e) {
+    console.error('Emergency reset error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ============================================================
+// ============ CHANGE PASSWORD (logged-in users) ============
+// ============================================================
+app.post('/api/change-password', auth, async (req, res) => {
+  try {
+    const { oldPassword, newPassword } = req.body;
+
+    if (!newPassword || newPassword.length < 4) {
+      return res.status(400).json({ error: 'New password must be at least 4 chars' });
+    }
+
+    const user = await User.findOne({ username: req.user.username });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const ok = await bcrypt.compare(oldPassword, user.password);
+    if (!ok) return res.status(401).json({ error: 'Old password wrong' });
+
+    user.password = await bcrypt.hash(newPassword, 10);
+    await user.save();
+
+    console.log('🔐 Password changed for:', user.username);
+    res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -272,23 +404,19 @@ app.post('/api/upload-logo', auth, upload.single('logo'), async (req, res) => {
     const data = fs.readFileSync(filePath);
     const base64 = `data:image/${ext};base64,${data.toString('base64')}`;
 
-    // save base64 in settings (survives Render restarts!)
     await Setting.findOneAndUpdate(
       { key: 'logo_url' },
       { value: base64 },
       { upsert: true }
     );
 
-    // delete temp file
     fs.unlinkSync(filePath);
-
     res.json({ url: 'saved-to-db', message: 'Logo saved as Base64 in MongoDB' });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// Set external logo URL (Imgur, Cloudinary, etc.)
 app.put('/api/logo-url', auth, async (req, res) => {
   await Setting.findOneAndUpdate(
     { key: 'logo_url' },
@@ -312,7 +440,32 @@ app.put('/api/settings', auth, async (req, res) => {
   res.json({ ok: true });
 });
 
+// ============================================================
+// ============ HEALTH / DEBUG ENDPOINTS ============
+// ============================================================
+app.get('/api/health', (req, res) => {
+  res.json({
+    ok: true,
+    time: new Date().toISOString(),
+    db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+    dbName: mongoose.connection.name
+  });
+});
+
+// Debug: list users (REMOVE after deploy!)
+app.get('/api/debug/users', async (req, res) => {
+  const users = await User.find().select('username role createdAt');
+  res.json({ count: users.length, users });
+});
+
 // ============ START ============
 connectDB().then(() => {
-  app.listen(PORT, () => console.log(`✅ NIMNEX POS (MongoDB) running on port ${PORT}`));
+  app.listen(PORT, () => {
+    console.log('==========================================');
+    console.log(`✅ NIMNEX POS (MongoDB) running on port ${PORT}`);
+    console.log('==========================================');
+    console.log('⚠️  REMEMBER: Remove /api/emergency-reset and');
+    console.log('   /api/debug/users routes after first login!');
+    console.log('==========================================\n');
+  });
 });
