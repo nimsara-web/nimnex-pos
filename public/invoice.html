@@ -2,6 +2,7 @@
 <html>
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NIMNEX Invoice</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',Arial,sans-serif}
@@ -9,7 +10,7 @@ body{background:#f0f0f0;padding:20px}
 .invoice{max-width:800px;margin:0 auto;background:#fff;border:2px solid #0a0a0a;border-radius:12px;overflow:hidden}
 .top{background:#0a0a0a;color:#fff;padding:25px 30px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:15px}
 .brand-area{display:flex;align-items:center;gap:15px}
-.brand-area img{max-height:70px;max-width:100px;border-radius:8px;border:1px solid #d4af37;padding:4px;background:#fff}
+.brand-area img{max-height:70px;max-width:100px;border-radius:8px;border:1px solid #d4af37;padding:4px;background:#fff;object-fit:contain}
 .brand-area h1{font-size:24px;letter-spacing:3px}
 .brand-area h1 span{color:#e63946}
 .brand-area p{font-size:11px;color:#d4af37;letter-spacing:2px;margin-top:2px}
@@ -41,6 +42,8 @@ tr:nth-child(even) td{background:#fafafa}
 .actions{max-width:800px;margin:0 auto 20px;display:flex;gap:10px;justify-content:flex-end}
 .actions button{padding:12px 22px;background:#0a0a0a;color:#d4af37;border:1px solid #d4af37;border-radius:8px;cursor:pointer;font-weight:bold;letter-spacing:1px}
 .actions button:hover{background:#d4af37;color:#0a0a0a}
+.loading{text-align:center;padding:60px;font-size:18px;color:#666}
+.error{text-align:center;padding:60px;color:#e63946;font-size:18px}
 @media print{
   body{background:#fff;padding:0}
   .actions{display:none}
@@ -61,86 +64,195 @@ tr:nth-child(even) td{background:#fafafa}
 </div>
 
 <div class="invoice" id="invoiceBox">
-  <div class="top">
-    <div class="brand-area">
-      <img id="logoImg" src="/uploads/logo.jpg" alt="NIMNEX" onerror="this.style.display='none'">
-      <div>
-        <h1>NIMNEX <span>BRAND</span></h1>
-        <p>PREMIUM BUSINESS SOLUTIONS</p>
+  <div class="loading" id="loadingBox">⏳ Loading invoice...</div>
+
+  <div id="invoiceContent" style="display:none">
+    <div class="top">
+      <div class="brand-area">
+        <img id="logoImg" src="/uploads/logo.jpg" alt="NIMNEX" onerror="this.style.display='none'">
+        <div>
+          <h1>NIMNEX <span>BRAND</span></h1>
+          <p>PREMIUM BUSINESS SOLUTIONS</p>
+        </div>
+      </div>
+      <div class="inv-info">
+        <div class="big">INVOICE</div>
+        <div style="color:#888;font-size:12px;margin-top:5px" id="invNo">#NIM-000000</div>
+        <div style="color:#888;font-size:12px" id="invDate"></div>
       </div>
     </div>
-    <div class="inv-info">
-      <div class="big">INVOICE</div>
-      <div style="color:#888;font-size:12px;margin-top:5px" id="invNo">#NIM-00000000</div>
-      <div style="color:#888;font-size:12px" id="invDate"></div>
-    </div>
-  </div>
-  <div class="bar"></div>
+    <div class="bar"></div>
 
-  <div class="info">
-    <div>
-      <h4>BILL TO</h4>
-      <p><b id="cName">-</b><br><span id="cPhone"></span><br><span id="cAddr"></span></p>
+    <div class="info">
+      <div>
+        <h4>BILL TO</h4>
+        <p><b id="cName">-</b><br><span id="cPhone"></span><br><span id="cAddr"></span></p>
+      </div>
+      <div>
+        <h4>PAYMENT</h4>
+        <p>Method: <span id="pMethod">-</span><br>
+           Status: <span id="pStatus" class="badge"></span><br>
+           Delivery: <span id="dStatus">-</span></p>
+      </div>
     </div>
-    <div>
-      <h4>PAYMENT</h4>
-      <p>Method: <span id="pMethod">-</span><br>
-         Status: <span id="pStatus" class="badge"></span><br>
-         Delivery: <span id="dStatus">-</span></p>
-    </div>
-  </div>
 
-  <table>
-    <thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead>
-    <tbody id="invItems"></tbody>
-  </table>
-
-  <div class="totals">
-    <table class="totals-table">
-      <tr><td>Subtotal</td><td id="tSub">0.00</td></tr>
-      <tr><td>Discount</td><td id="tDisc">0.00</td></tr>
-      <tr class="total-row"><td>TOTAL</td><td id="tTotal">0.00</td></tr>
-      <tr><td>Paid</td><td id="tPaid">0.00</td></tr>
-      <tr class="bal-row"><td>Balance</td><td id="tBal">0.00</td></tr>
+    <table>
+      <thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead>
+      <tbody id="invItems"></tbody>
     </table>
-  </div>
 
-  <div class="footer">
-    <div class="gold">NIMNEX BRAND</div>
-    Thank you for your business!
-    <div class="social">📱 WhatsApp: 0784280074 &nbsp;|&nbsp; FB / TikTok / WhatsApp: NIMNEX BRAND</div>
+    <div class="totals">
+      <table class="totals-table">
+        <tr><td>Subtotal</td><td id="tSub">0.00</td></tr>
+        <tr><td>Discount</td><td id="tDisc">0.00</td></tr>
+        <tr class="total-row"><td>TOTAL</td><td id="tTotal">0.00</td></tr>
+        <tr><td>Paid</td><td id="tPaid">0.00</td></tr>
+        <tr class="bal-row"><td>Balance</td><td id="tBal">0.00</td></tr>
+      </table>
+    </div>
+
+    <div class="footer">
+      <div class="gold">NIMNEX BRAND</div>
+      Thank you for your business!
+      <div class="social">📱 WhatsApp: 0784280074 &nbsp;|&nbsp; FB / TikTok / WhatsApp: NIMNEX BRAND</div>
+    </div>
   </div>
 </div>
 
 <script>
 const token = localStorage.getItem('token');
 const id = new URLSearchParams(location.search).get('id');
-async function load(){
-  const r = await fetch('/api/invoices/'+id,{headers:{'Authorization':'Bearer '+token}});
-  const inv = await r.json();
-  if(!inv.id){ document.body.innerHTML='<h2>Invoice not found</h2>'; return; }
-  document.getElementById('invNo').textContent = '#'+inv.invoice_no;
-  document.getElementById('invDate').textContent = new Date(inv.created_at).toLocaleString();
-  document.getElementById('cName').textContent = inv.customer_name||'Walk-in';
-  document.getElementById('cPhone').textContent = inv.customer_phone||'';
-  document.getElementById('cAddr').textContent = inv.customer_address||'';
-  document.getElementById('pMethod').textContent = inv.payment_method||'-';
-  document.getElementById('pStatus').textContent = inv.status;
-  document.getElementById('pStatus').className = 'badge badge-'+inv.status;
-  document.getElementById('dStatus').textContent = inv.delivery_status;
 
-  document.getElementById('invItems').innerHTML = inv.items.map(i=>`
-    <tr><td>${i.item_name}</td><td>${i.qty}</td>
-    <td>Rs ${Number(i.price).toLocaleString()}</td>
-    <td>Rs ${Number(i.total).toLocaleString()}</td></tr>`).join('');
-
-  const f = n => 'Rs '+Number(n||0).toLocaleString();
-  document.getElementById('tSub').textContent = f(inv.subtotal);
-  document.getElementById('tDisc').textContent = f(inv.discount);
-  document.getElementById('tTotal').textContent = f(inv.total);
-  document.getElementById('tPaid').textContent = f(inv.paid);
-  document.getElementById('tBal').textContent = f(inv.balance);
+if (!token) {
+  location.href = '/';
 }
+
+async function load() {
+  try {
+    if (!id) {
+      showError('No invoice ID provided');
+      return;
+    }
+
+    // 1. Load invoice
+    const r = await fetch('/api/invoices/' + id, {
+      headers: { 'Authorization': 'Bearer ' + token }
+    });
+
+    if (!r.ok) {
+      showError('Invoice not found (' + r.status + ')');
+      return;
+    }
+
+    const inv = await r.json();
+
+    // MongoDB uses _id, not id — check both for compatibility
+    const invId = inv._id || inv.id;
+    if (!invId) {
+      showError('Invalid invoice data');
+      return;
+    }
+
+    // 2. Load settings (for logo)
+    try {
+      const sr = await fetch('/api/settings');
+      const settings = await sr.json();
+      if (settings.logo_url) {
+        const logoImg = document.getElementById('logoImg');
+        logoImg.src = settings.logo_url;
+        logoImg.style.display = 'block';
+      }
+      // footer brand name
+      if (settings.brand_name) {
+        document.querySelector('.footer .gold').textContent = settings.brand_name;
+      }
+      // footer whatsapp
+      if (settings.whatsapp) {
+        document.querySelector('.footer .social').innerHTML =
+          '📱 WhatsApp: ' + settings.whatsapp +
+          ' &nbsp;|&nbsp; FB / TikTok / WhatsApp: ' + (settings.brand_name || 'NIMNEX BRAND');
+      }
+    } catch (e) {
+      console.warn('Settings load failed:', e);
+    }
+
+    // 3. Fill invoice fields
+    document.getElementById('invNo').textContent = '#' + (inv.invoice_no || 'N/A');
+
+    // MongoDB uses createdAt; SQLite uses created_at
+    const dateStr = inv.createdAt || inv.created_at;
+    document.getElementById('invDate').textContent =
+      dateStr ? new Date(dateStr).toLocaleString() : '';
+
+    document.getElementById('cName').textContent = inv.customer_name || 'Walk-in Customer';
+    document.getElementById('cPhone').textContent = inv.customer_phone || '';
+    document.getElementById('cAddr').textContent = inv.customer_address || '';
+
+    // Payment method — capitalize
+    const pm = (inv.payment_method || 'cash');
+    document.getElementById('pMethod').textContent = pm.charAt(0).toUpperCase() + pm.slice(1);
+
+    // Status badge
+    const status = inv.status || 'pending';
+    document.getElementById('pStatus').textContent = status;
+    document.getElementById('pStatus').className = 'badge badge-' + status;
+
+    // Delivery status
+    document.getElementById('dStatus').textContent =
+      (inv.delivery_status || 'pending').replace(/^\w/, c => c.toUpperCase());
+
+    // 4. Items — handle both MongoDB (embedded) and SQLite (separate)
+    let items = inv.items || [];
+
+    if (!items.length) {
+      document.getElementById('invItems').innerHTML =
+        '<tr><td colspan="4" style="text-align:center;color:#999">No items</td></tr>';
+    } else {
+      document.getElementById('invItems').innerHTML = items.map(i => `
+        <tr>
+          <td>${escapeHtml(i.item_name || i.name || '-')}</td>
+          <td>${i.qty || 0}</td>
+          <td>Rs ${Number(i.price || 0).toLocaleString()}</td>
+          <td>Rs ${Number(i.total || 0).toLocaleString()}</td>
+        </tr>`).join('');
+    }
+
+    // 5. Totals
+    const f = n => 'Rs ' + Number(n || 0).toLocaleString();
+    document.getElementById('tSub').textContent = f(inv.subtotal);
+    document.getElementById('tDisc').textContent = f(inv.discount);
+    document.getElementById('tTotal').textContent = f(inv.total);
+    document.getElementById('tPaid').textContent = f(inv.paid);
+    document.getElementById('tBal').textContent = f(inv.balance);
+
+    // 6. Show invoice
+    document.getElementById('loadingBox').style.display = 'none';
+    document.getElementById('invoiceContent').style.display = 'block';
+
+    // 7. Update page title
+    document.title = 'Invoice ' + (inv.invoice_no || '') + ' — NIMNEX';
+
+  } catch (err) {
+    console.error(err);
+    showError('Failed to load invoice: ' + err.message);
+  }
+}
+
+function showError(msg) {
+  document.getElementById('loadingBox').className = 'error';
+  document.getElementById('loadingBox').textContent = '❌ ' + msg;
+}
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 load();
 </script>
 </body>
