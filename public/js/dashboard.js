@@ -1,5 +1,5 @@
 // ============================================================
-// NIMNEX POS v3.2 — Dashboard JS
+// NIMNEX POS v3.3 — Dashboard JS
 // ============================================================
 const token = localStorage.getItem('token');
 if (!token) location.href = '/';
@@ -82,6 +82,7 @@ function showPage(page, el) {
 
   if (page === 'newbill') { prepareNewBill(); return; }
   if (page === 'settings') { loadSettings(); return; }
+  if (page === 'money') { loadMoney(); return; }
   refreshAll(true);
 }
 
@@ -492,7 +493,7 @@ async function deletePurchase(id, no) {
 }
 
 // ============================================================
-// NEW BILL (with item-level delivery)
+// NEW BILL
 // ============================================================
 async function prepareNewBill() {
   await refreshAll(true);
@@ -577,7 +578,6 @@ function addItem() {
     needsDelivery
   });
 
-  // Auto-set invoice-level delivery if any item needs delivery
   if (needsDelivery) document.getElementById('b_needs_delivery').value = 'yes';
   onDeliveryToggle();
   document.getElementById('itemNeedsDelivery').checked = false;
@@ -777,7 +777,7 @@ async function settlePayment(id, balance) {
 }
 
 // ============================================================
-// DELIVERY (only delivery-required invoices)
+// DELIVERY
 // ============================================================
 function renderDelivery(inv) {
   const deliveries = inv.filter(i => i.needsDelivery);
@@ -819,26 +819,261 @@ async function updateDelivery(id, val) {
 }
 
 // ============================================================
+// MONEY MANAGEMENT
+// ============================================================
+async function loadMoney() {
+  await loadMoneyBalances();
+  await loadMoneySummary();
+  await loadDailyFlow();
+}
+
+async function loadMoneyBalances() {
+  try {
+    const b = await fetch(API + '/money/balances', { headers: H }).then(r => r.json());
+    document.getElementById('moneyBalances').innerHTML = `
+      <div class="stat-card green"><h4>💵 Cash</h4><div class="val green">${fmt(b.cash?.total)}</div></div>
+      <div class="stat-card"><h4>🏦 Bank</h4><div class="val gold">${fmt(b.bank?.total)}</div></div>
+      <div class="stat-card"><h4>📥 Receivable</h4><div class="val">${fmt(b.receivable?.total)}</div></div>
+      <div class="stat-card red"><h4>📤 Payable</h4><div class="val red">${fmt(b.payable?.total)}</div></div>
+      <div class="stat-card"><h4>📦 Inventory</h4><div class="val">${fmt(b.inventory?.total)}</div></div>
+      <div class="stat-card"><h4>💼 Capital</h4><div class="val gold">${fmt(b.capital?.total)}</div></div>
+    `;
+  } catch (e) { console.error(e); }
+}
+
+async function loadMoneySummary() {
+  try {
+    const s = await fetch(API + '/money/summary?days=30', { headers: H }).then(r => r.json());
+    document.getElementById('moneySummary').innerHTML = `
+      <div class="stat-card green"><h4>💰 Money In (30d)</h4><div class="val green">${fmt(s.totalIn)}</div></div>
+      <div class="stat-card red"><h4>💸 Money Out (30d)</h4><div class="val red">${fmt(s.totalOut)}</div></div>
+      <div class="stat-card ${s.netFlow >= 0 ? 'green' : 'red'}"><h4>${s.netFlow >= 0 ? '✅' : '⚠️'} Net Flow</h4><div class="val ${s.netFlow >= 0 ? 'green' : 'red'}">${fmt(s.netFlow)}</div></div>
+    `;
+
+    const tx = s.transactions || [];
+    if (!tx.length) {
+      document.getElementById('cashTxTable').innerHTML =
+        '<tr><td colspan="6"><div class="empty"><div class="icon">💵</div>No transactions</div></td></tr>';
+      return;
+    }
+    document.getElementById('cashTxTable').innerHTML = tx.slice(0, 30).map(t => `
+      <tr>
+        <td>${new Date(t.date).toLocaleDateString()}</td>
+        <td>${t.description || '-'}</td>
+        <td><span class="badge badge-${t.refType === 'invoice' ? 'paid' : 'pending'}">${t.refType || '-'}</span></td>
+        <td>${t.account || '-'}</td>
+        <td style="color:var(--green)">${t.in > 0 ? fmt(t.in) : '-'}</td>
+        <td style="color:var(--red)">${t.out > 0 ? fmt(t.out) : '-'}</td>
+      </tr>`).join('');
+  } catch (e) { console.error(e); }
+}
+
+async function loadDailyFlow() {
+  try {
+    const data = await fetch(API + '/money/daily-flow?days=30', { headers: H }).then(r => r.json());
+    const el = document.getElementById('dailyFlowChart');
+    if (!el) return;
+    if (!data.length) {
+      el.innerHTML = '<div class="empty"><div class="icon">📊</div>No flow data</div>';
+      return;
+    }
+    const maxIn = Math.max(...data.map(d => d.in), 1);
+    const maxOut = Math.max(...data.map(d => d.out), 1);
+    const max = Math.max(maxIn, maxOut);
+    el.innerHTML = `
+      <div style="display:flex;align-items:flex-end;gap:6px;height:200px;padding:10px;min-width:${data.length * 40}px">
+        ${data.map(d => `
+          <div style="flex:1;min-width:32px;display:flex;flex-direction:column;align-items:center;gap:2px">
+            <div style="display:flex;gap:2px;align-items:flex-end;height:170px">
+              <div style="background:var(--green);height:${(d.in / max * 160) || 2}px;width:14px;border-radius:2px 2px 0 0;min-height:2px" title="In: ${d.in}"></div>
+              <div style="background:var(--red);height:${(d.out / max * 160) || 2}px;width:14px;border-radius:2px 2px 0 0;min-height:2px" title="Out: ${d.out}"></div>
+            </div>
+            <div style="font-size:9px;color:#888;writing-mode:vertical-rl;height:40px">${d.date.slice(5)}</div>
+          </div>`).join('')}
+      </div>
+      <div style="display:flex;gap:15px;justify-content:center;padding:10px">
+        <div><span style="display:inline-block;width:12px;height:12px;background:var(--green);border-radius:2px;margin-right:5px"></span>In</div>
+        <div><span style="display:inline-block;width:12px;height:12px;background:var(--red);border-radius:2px;margin-right:5px"></span>Out</div>
+      </div>`;
+  } catch (e) { console.error(e); }
+}
+
+function openTransferModal() {
+  document.getElementById('tf_from').value = 'Cash';
+  document.getElementById('tf_to').value = 'Bank';
+  document.getElementById('tf_amount').value = '';
+  document.getElementById('tf_desc').value = '';
+  openModal('transferModal');
+}
+
+async function saveTransfer() {
+  const data = {
+    fromAccount: document.getElementById('tf_from').value,
+    toAccount: document.getElementById('tf_to').value,
+    amount: parseFloat(document.getElementById('tf_amount').value) || 0,
+    description: document.getElementById('tf_desc').value
+  };
+  if (!data.amount || data.amount <= 0) return alert('Enter valid amount');
+  if (data.fromAccount === data.toAccount) return alert('From and To must be different');
+
+  const r = await fetch(API + '/money/transfer', { method: 'POST', headers: H, body: JSON.stringify(data) });
+  const d = await r.json();
+  if (d.ok) { toast('✅ Transfer recorded'); closeModal('transferModal'); loadMoney(); refreshAll(true); }
+  else toast('❌ ' + d.error, 'error');
+}
+
+function openCapitalModal(type) {
+  document.getElementById('cap_type').value = type;
+  document.getElementById('capitalTitle').textContent = type === 'capital' ? '💰 Add Capital' : '➖ Owner Drawing';
+  document.getElementById('cap_amount').value = '';
+  document.getElementById('cap_desc').value = '';
+  openModal('capitalModal');
+}
+
+async function saveCapital() {
+  const data = {
+    type: document.getElementById('cap_type').value,
+    amount: parseFloat(document.getElementById('cap_amount').value) || 0,
+    description: document.getElementById('cap_desc').value
+  };
+  if (!data.amount || data.amount <= 0) return alert('Enter valid amount');
+  const r = await fetch(API + '/money/capital', { method: 'POST', headers: H, body: JSON.stringify(data) });
+  const d = await r.json();
+  if (d.ok) { toast('✅ Recorded'); closeModal('capitalModal'); loadMoney(); refreshAll(true); }
+  else toast('❌ ' + d.error, 'error');
+}
+
+async function loadTrialBalance() {
+  const tb = await fetch(API + '/money/trial-balance', { headers: H }).then(r => r.json());
+  const box = document.getElementById('reportBox');
+  box.style.display = 'block';
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+      <h3 style="margin:0">📋 Trial Balance</h3>
+      <button class="btn btn-sm btn-danger" onclick="document.getElementById('reportBox').style.display='none'">✕ Close</button>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Account</th><th>Type</th><th>Debit</th><th>Credit</th></tr></thead>
+      <tbody>
+        ${tb.accounts.map(a => `
+          <tr>
+            <td>${a.account}</td>
+            <td>${a.type}</td>
+            <td>${a.debit > 0 ? 'Rs ' + a.debit.toLocaleString() : '-'}</td>
+            <td>${a.credit > 0 ? 'Rs ' + a.credit.toLocaleString() : '-'}</td>
+          </tr>`).join('')}
+        <tr style="background:var(--dark2);font-weight:bold">
+          <td colspan="2">TOTAL</td>
+          <td style="color:var(--gold)">Rs ${tb.totalDebit.toLocaleString()}</td>
+          <td style="color:var(--gold)">Rs ${tb.totalCredit.toLocaleString()}</td>
+        </tr>
+      </tbody>
+    </table></div>
+    <p style="margin-top:10px;color:${tb.balanced ? 'var(--green)' : 'var(--red)'};text-align:center">
+      ${tb.balanced ? '✅ Balanced' : '⚠️ Not balanced'}
+    </p>
+  `;
+  box.scrollIntoView({ behavior: 'smooth' });
+}
+
+async function loadPnL() {
+  const p = await fetch(API + '/money/pnl', { headers: H }).then(r => r.json());
+  const box = document.getElementById('reportBox');
+  box.style.display = 'block';
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+      <h3 style="margin:0">📈 Profit & Loss</h3>
+      <button class="btn btn-sm btn-danger" onclick="document.getElementById('reportBox').style.display='none'">✕ Close</button>
+    </div>
+    <div style="padding:20px;font-size:16px;line-height:2.5">
+      <div style="display:flex;justify-content:space-between;border-bottom:1px solid #333;padding:10px 0">
+        <span>Sales Revenue</span><b style="color:var(--green)">${fmt(p.sales)}</b>
+      </div>
+      <div style="display:flex;justify-content:space-between;padding:10px 0">
+        <span>Less: COGS</span><b style="color:var(--red)">-${fmt(p.cogs)}</b>
+      </div>
+      <div style="display:flex;justify-content:space-between;border-bottom:2px solid var(--gold);padding:10px 0;font-size:18px">
+        <b>Gross Profit</b><b style="color:var(--gold)">${fmt(p.grossProfit)}</b>
+      </div>
+      <div style="display:flex;justify-content:space-between;padding:10px 0">
+        <span>Less: Operating Expenses</span><b style="color:var(--red)">-${fmt(p.expenses)}</b>
+      </div>
+      <div style="display:flex;justify-content:space-between;border-top:2px solid ${p.netProfit >= 0 ? 'var(--green)' : 'var(--red)'};padding:15px 0;font-size:22px;margin-top:10px">
+        <b>NET PROFIT</b><b style="color:${p.netProfit >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(p.netProfit)}</b>
+      </div>
+      <div style="margin-top:20px;padding:15px;background:var(--dark2);border-radius:8px;font-size:14px">
+        📦 Current Inventory Value: <b>${fmt(p.inventory)}</b>
+      </div>
+    </div>
+  `;
+  box.scrollIntoView({ behavior: 'smooth' });
+}
+
+// ============================================================
 // JOURNAL
 // ============================================================
 function renderJournal(list) {
-  if (!list.length) {
-    document.getElementById('journalTable').innerHTML = '<tr><td colspan="6"><div class="empty"><div class="icon">📒</div>No entries</div></td></tr>';
+  const filterEl = document.getElementById('journalFilter');
+  const searchEl = document.getElementById('journalSearch');
+  const filter = filterEl ? filterEl.value : 'all';
+  const search = searchEl ? (searchEl.value || '').toLowerCase() : '';
+
+  let filtered = list;
+  if (filter !== 'all') filtered = filtered.filter(j => j.refType === filter);
+  if (search) filtered = filtered.filter(j => (j.description || '').toLowerCase().includes(search));
+
+  if (!filtered.length) {
+    document.getElementById('journalTable').innerHTML =
+      '<tr><td colspan="6"><div class="empty"><div class="icon">📒</div>No matching entries</div></td></tr>';
     return;
   }
-  document.getElementById('journalTable').innerHTML = list.map(j => {
+
+  document.getElementById('journalTable').innerHTML = filtered.map(j => {
     const debit = j.lines.reduce((s, l) => s + (l.debit || 0), 0);
     const credit = j.lines.reduce((s, l) => s + (l.credit || 0), 0);
     return `<tr>
       <td>${new Date(j.date).toLocaleDateString()}</td>
       <td>${j.description || '-'}</td>
-      <td>${j.refType || '-'}</td>
+      <td><span class="badge badge-${j.refType === 'invoice' ? 'paid' : j.refType === 'expense' ? 'pending' : 'delivered'}">${j.refType || '-'}</span></td>
       <td>${fmt(debit)}</td>
       <td>${fmt(credit)}</td>
       <td style="text-align:right">
+        <button class="btn btn-sm btn-gold" onclick='showJournalDetail(${JSON.stringify(j).replace(/'/g, "\\'")})'>👁️</button>
         <button class="btn btn-sm btn-danger" onclick="deleteJournal('${j._id}')">🗑️</button>
       </td></tr>`;
   }).join('');
+}
+
+function showJournalDetail(j) {
+  const lines = j.lines.map(l => `
+    <tr>
+      <td>${l.account || '-'}</td>
+      <td>${l.accountType || '-'}</td>
+      <td>${l.debit > 0 ? fmt(l.debit) : '-'}</td>
+      <td>${l.credit > 0 ? fmt(l.credit) : '-'}</td>
+    </tr>`).join('');
+
+  let box = document.getElementById('journalDetailBox');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'journalDetailBox';
+    box.className = 'panel';
+    box.style.display = 'none';
+    document.getElementById('page-journal').appendChild(box);
+  }
+  box.style.display = 'block';
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+      <h3 style="margin:0">📒 ${j.description || 'Journal Entry'}</h3>
+      <button class="btn btn-sm btn-danger" onclick="document.getElementById('journalDetailBox').style.display='none'">✕ Close</button>
+    </div>
+    <p style="color:var(--gray);margin-bottom:15px">Date: ${new Date(j.date).toLocaleString()} | Type: ${j.refType}</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Account</th><th>Type</th><th>Debit</th><th>Credit</th></tr></thead>
+      <tbody>${lines}</tbody>
+    </table></div>
+  `;
+  box.scrollIntoView({ behavior: 'smooth' });
 }
 
 function openJournalModal() {
