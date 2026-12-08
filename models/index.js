@@ -1,13 +1,11 @@
 const mongoose = require('mongoose');
 
-// ============ USER ============
 const userSchema = new mongoose.Schema({
   username: { type: String, unique: true, required: true },
   password: { type: String, required: true },
   role: { type: String, default: 'admin' }
 }, { timestamps: true });
 
-// ============ ITEM ============
 const variantSchema = new mongoose.Schema({
   size: { type: String, default: '' },
   color: { type: String, default: '' },
@@ -19,8 +17,7 @@ const variantSchema = new mongoose.Schema({
 const itemSchema = new mongoose.Schema({
   code: { type: String, unique: true, sparse: true },
   name: { type: String, required: true },
-  category: String,
-  subCategory: String,
+  category: String, subCategory: String,
   price: { type: Number, default: 0 },
   cost: { type: Number, default: 0 },
   stock: { type: Number, default: 0 },
@@ -34,19 +31,13 @@ const itemSchema = new mongoose.Schema({
   barcode: { type: String, unique: true, sparse: true }
 }, { timestamps: true });
 
-// ============ CUSTOMER ============
 const customerSchema = new mongoose.Schema({
   name: { type: String, required: true },
-  phone: String,
-  address: String,
-  email: String,
-  notes: String,
-  area: String,
+  phone: String, address: String, email: String, notes: String, area: String,
   totalSpent: { type: Number, default: 0 },
   totalOrders: { type: Number, default: 0 }
 }, { timestamps: true });
 
-// ============ SUPPLIER ============
 const supplierSchema = new mongoose.Schema({
   name: { type: String, required: true },
   phone: String, address: String, company: String, notes: String,
@@ -54,7 +45,6 @@ const supplierSchema = new mongoose.Schema({
   totalOwed: { type: Number, default: 0 }
 }, { timestamps: true });
 
-// ============ AREA ============
 const areaSchema = new mongoose.Schema({
   name: { type: String, required: true, unique: true },
   deliveryFee: { type: Number, default: 0 },
@@ -62,7 +52,6 @@ const areaSchema = new mongoose.Schema({
   active: { type: Boolean, default: true }
 }, { timestamps: true });
 
-// ============ CUSTOM ORDER ============
 const customOrderSchema = new mongoose.Schema({
   order_no: { type: String, unique: true, required: true },
   customer_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer' },
@@ -78,13 +67,11 @@ const customOrderSchema = new mongoose.Schema({
   status: { type: String, default: 'pending' },
   deadline: Date,
   delivery_status: { type: String, default: 'pending' },
-  delivery_address: String, delivery_area: String,
-  delivery_fee: { type: Number, default: 0 },
+  delivery_address: String, delivery_area: String, delivery_fee: { type: Number, default: 0 },
   notes: String,
   invoice_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice' }
 }, { timestamps: true });
 
-// ============ PURCHASE ============
 const purchaseItemSchema = new mongoose.Schema({
   item_id: mongoose.Schema.Types.ObjectId, item_name: String,
   variantId: mongoose.Schema.Types.ObjectId,
@@ -102,7 +89,6 @@ const purchaseSchema = new mongoose.Schema({
   date: { type: Date, default: Date.now }
 }, { timestamps: true });
 
-// ============ INVOICE ============
 const invoiceItemSchema = new mongoose.Schema({
   item_id: mongoose.Schema.Types.ObjectId, item_name: String,
   variantId: mongoose.Schema.Types.ObjectId,
@@ -131,7 +117,6 @@ const invoiceSchema = new mongoose.Schema({
   notes: String
 }, { timestamps: true });
 
-// ============ JOURNAL ============
 const journalEntrySchema = new mongoose.Schema({
   date: { type: Date, default: Date.now },
   ref: String, refType: String, description: String,
@@ -142,13 +127,11 @@ const journalEntrySchema = new mongoose.Schema({
   createdBy: String
 }, { timestamps: true });
 
-// ============ EXPENSE ============
 const expenseSchema = new mongoose.Schema({
   title: String, amount: { type: Number, default: 0 }, category: String,
   paidVia: { type: String, default: 'cash' }, date: { type: Date, default: Date.now }, notes: String
 }, { timestamps: true });
 
-// ============ SETTINGS ============
 const settingSchema = new mongoose.Schema({ key: { type: String, unique: true }, value: String });
 const counterSchema = new mongoose.Schema({ _id: String, seq: { type: Number, default: 0 } });
 
