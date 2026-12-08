@@ -1,5 +1,5 @@
 // ============================================================
-// NIMNEX POS v3.5 — Dashboard JS
+// NIMNEX POS v3.6 — Dashboard JS
 // ============================================================
 const token = localStorage.getItem('token');
 if (!token) location.href = '/';
@@ -17,6 +17,7 @@ let suppliersCache = [];
 let billItems = [];
 let purchaseItems = [];
 let currentPage = 'dash';
+let currentJournalCache = [];  // cache for edit/delete
 
 // ============================================================
 // UTILS
@@ -26,6 +27,7 @@ function closeModal(id) { document.getElementById(id).classList.remove('show'); 
 function openModal(id) { document.getElementById(id).classList.add('show'); }
 function fmt(n) { return 'Rs ' + Number(n || 0).toLocaleString(); }
 function esc(s) { return String(s || '').replace(/'/g, "\\'").replace(/"/g, '&quot;'); }
+function escapeAttr(s) { return String(s || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 function toast(msg, type) {
   const t = document.createElement('div');
   t.className = 'toast ' + (type || 'success');
@@ -40,7 +42,7 @@ function confirmDelete(msg) {
 document.getElementById('whoami').textContent = '👤 ' + (localStorage.getItem('username') || 'admin');
 
 // ============================================================
-// SIDEBAR LOGO LOAD
+// SIDEBAR LOGO
 // ============================================================
 async function loadSidebarLogo() {
   try {
@@ -51,10 +53,7 @@ async function loadSidebarLogo() {
       img.src = s.logo_url;
       img.style.display = 'block';
       if (ph) ph.style.display = 'none';
-      img.onerror = () => {
-        img.style.display = 'none';
-        if (ph) ph.style.display = 'flex';
-      };
+      img.onerror = () => { img.style.display = 'none'; if (ph) ph.style.display = 'flex'; };
     } else {
       img.style.display = 'none';
       if (ph) ph.style.display = 'flex';
@@ -72,6 +71,7 @@ async function refreshAll(silent) {
     itemsCache = DATA.items || [];
     customersCache = DATA.customers || [];
     suppliersCache = DATA.suppliers || [];
+    currentJournalCache = DATA.journal || [];
     renderCurrentPage();
     if (!silent) toast('✅ System updated');
   } catch (e) {
@@ -207,11 +207,9 @@ function openItemModal() {
   document.getElementById('i_custom').checked = false;
   document.getElementById('variantRows').innerHTML = '';
   document.getElementById('variantSection').style.display = 'none';
-
   const sel = document.getElementById('i_supplier');
   sel.innerHTML = '<option value="">-- None --</option>' +
     suppliersCache.map(s => `<option value="${s._id}">${s.name}</option>`).join('');
-
   openModal('itemModal');
 }
 
@@ -228,10 +226,8 @@ function editItem(it) {
   document.getElementById('i_hasvar').checked = !!it.hasVariants;
   document.getElementById('i_custom').checked = !!it.isCustomOrder;
   toggleVariants();
-
   const supId = it.supplier?._id || it.supplier;
   if (supId) document.getElementById('i_supplier').value = supId;
-
   if (it.hasVariants && it.variants) {
     document.getElementById('variantRows').innerHTML = '';
     it.variants.forEach(v => addVariantRow(v.size, v.color, v.stock));
@@ -252,7 +248,6 @@ async function saveItem() {
   }
   const supplierId = document.getElementById('i_supplier').value;
   const supplierName = suppliersCache.find(s => s._id === supplierId)?.name || '';
-
   const data = {
     code: document.getElementById('i_code').value,
     name: document.getElementById('i_name').value,
@@ -261,13 +256,10 @@ async function saveItem() {
     cost: parseFloat(document.getElementById('i_cost').value) || 0,
     price: parseFloat(document.getElementById('i_price').value) || 0,
     lowStockThreshold: parseInt(document.getElementById('i_low').value) || 5,
-    hasVariants: hasVar,
-    variants,
-    supplier: supplierId || null,
-    supplierName,
+    hasVariants: hasVar, variants,
+    supplier: supplierId || null, supplierName,
     isCustomOrder: document.getElementById('i_custom').checked
   };
-
   const url = id ? API + '/items/' + id : API + '/items';
   const method = id ? 'PUT' : 'POST';
   const r = await fetch(url, { method, headers: H, body: JSON.stringify(data) });
@@ -425,18 +417,14 @@ async function openPurchaseModal() {
   purchaseItems = [];
   window.__editingPurchaseId = null;
   document.getElementById('purTitle').textContent = 'New Purchase (Stock In)';
-
   document.getElementById('p_supplier').innerHTML =
     '<option value="">-- Select Supplier --</option>' +
     suppliersCache.map(s => `<option value="${s._id}">${s.name}</option>`).join('');
-
   document.getElementById('p_item').innerHTML =
     itemsCache.map(i => `<option value="${i._id}">${i.name}</option>`).join('');
-
   document.getElementById('p_paid').value = 0;
   document.getElementById('p_ref').value = '';
   document.getElementById('p_pmethod').value = 'cash';
-
   renderPurchaseItems();
   openModal('purchaseModal');
 }
@@ -487,7 +475,6 @@ async function savePurchase() {
   if (!supplierId) return alert('Select supplier');
   if (!purchaseItems.length) return alert('Add items');
   const sup = suppliersCache.find(s => s._id === supplierId);
-
   const data = {
     supplier_id: supplierId,
     supplier_name: sup.name,
@@ -496,11 +483,9 @@ async function savePurchase() {
     payment_method: document.getElementById('p_pmethod').value,
     invoice_ref: document.getElementById('p_ref').value
   };
-
   const editId = window.__editingPurchaseId;
   const url = editId ? API + '/purchases/' + editId : API + '/purchases';
   const method = editId ? 'PUT' : 'POST';
-
   const r = await fetch(url, { method, headers: H, body: JSON.stringify(data) });
   const res = await r.json();
   if (res.error) return alert('Error: ' + res.error);
@@ -511,7 +496,7 @@ async function savePurchase() {
 }
 
 async function deletePurchase(id, no) {
-  if (!confirmDelete('Purchase: ' + no + '\n\nStock අඩු වෙයි + supplier owed update වෙයි.')) return;
+  if (!confirmDelete('Purchase: ' + no)) return;
   const r = await fetch(API + '/purchases/' + id, { method: 'DELETE', headers: H });
   const d = await r.json();
   if (d.ok) { toast('✅ ' + d.message); refreshAll(true); }
@@ -523,14 +508,11 @@ async function deletePurchase(id, no) {
 // ============================================================
 async function prepareNewBill() {
   await refreshAll(true);
-
   document.getElementById('customerSelect').innerHTML =
     '<option value="">-- Walk-in Customer --</option>' +
     customersCache.map(c => `<option value="${c._id}">${c.name} (${c.phone || 'no phone'})</option>`).join('');
-
   document.getElementById('itemSelect').innerHTML =
     itemsCache.map(i => `<option value="${i._id}">${i.name} - ${fmt(i.price)}</option>`).join('');
-
   if (!window.__editingInvoiceId) {
     billItems = [];
     document.getElementById('billTitle').textContent = 'Create New Invoice';
@@ -583,7 +565,6 @@ function addItem() {
   if (!item) return;
   const qty = parseInt(document.getElementById('itemQty').value) || 1;
   const needsDelivery = document.getElementById('itemNeedsDelivery').checked;
-
   let variantId, size = '', color = '';
   if (item.hasVariants) {
     variantId = document.getElementById('variantSelect').value;
@@ -594,16 +575,13 @@ function addItem() {
   } else {
     if (item.stock < qty) return alert('Not enough stock');
   }
-
   const existing = billItems.find(b => b.id === id && b.variantId === variantId && b.needsDelivery === needsDelivery);
   if (existing) existing.qty += qty;
   else billItems.push({
     id: item._id, name: item.name, price: item.price,
     cost: item.cost || 0, qty,
-    variantId, size, color,
-    needsDelivery
+    variantId, size, color, needsDelivery
   });
-
   if (needsDelivery) document.getElementById('b_needs_delivery').value = 'yes';
   onDeliveryToggle();
   document.getElementById('itemNeedsDelivery').checked = false;
@@ -658,48 +636,38 @@ function onPayTypeChange() {
 async function saveInvoice(printAfter) {
   if (!billItems.length) return alert('Add items first');
   const ptype = document.getElementById('b_ptype').value;
-
   let paid = parseFloat(document.getElementById('b_paid').value) || 0;
   if (ptype === 'pay_now' && printAfter && paid === 0) {
     paid = billItems.reduce((s, b) => s + b.price * b.qty, 0) -
            (parseFloat(document.getElementById('b_discount').value) || 0);
   }
-
   const needsDelivery = document.getElementById('b_needs_delivery').value === 'yes' ||
                         billItems.some(b => b.needsDelivery);
-
   const data = {
     customer_id: document.getElementById('customerSelect').value || null,
     customer_name: document.getElementById('b_cname').value || 'Walk-in Customer',
     customer_phone: document.getElementById('b_cphone').value,
     customer_address: document.getElementById('b_caddr').value,
     delivery_address: document.getElementById('b_daddr').value,
-    needsDelivery,
-    items: billItems,
+    needsDelivery, items: billItems,
     discount: parseFloat(document.getElementById('b_discount').value) || 0,
     paid, payment_method: document.getElementById('b_pmethod').value,
     payment_type: ptype,
     notes: document.getElementById('b_notes').value
   };
-
   const editId = window.__editingInvoiceId;
   const url = editId ? API + '/invoices/' + editId : API + '/invoices';
   const method = editId ? 'PUT' : 'POST';
-
   const r = await fetch(url, { method, headers: H, body: JSON.stringify(data) });
   const res = await r.json();
   if (res.error) return alert('Error: ' + res.error);
-
   if (editId) {
     toast('✅ Invoice updated');
     window.__editingInvoiceId = null;
     document.getElementById('cancelEditBtn').style.display = 'none';
     document.getElementById('billTitle').textContent = 'Create New Invoice';
   } else {
-    const deliveryMsg = res.needsDelivery
-      ? '\n🚚 Delivery tracking එකට එකතු වුනා'
-      : '\n✅ Pickup — Delivery tracking එකට එකතු වුනේ නෑ';
-    alert('✅ Invoice ' + res.invoice_no + '\nProfit: ' + fmt(res.profit) + deliveryMsg);
+    alert('✅ Invoice ' + res.invoice_no + '\nProfit: ' + fmt(res.profit));
     if (printAfter || confirm('Open invoice for printing?')) {
       window.open('/invoice.html?id=' + res.id, '_blank');
     }
@@ -786,7 +754,7 @@ async function editInvoice(id) {
 }
 
 async function deleteInvoice(id, no) {
-  if (!confirmDelete('Invoice: ' + no + '\n\nRelated stock + journal ඔක්කොම delete වෙයි.')) return;
+  if (!confirmDelete('Invoice: ' + no)) return;
   const r = await fetch(API + '/invoices/' + id, { method: 'DELETE', headers: H });
   const d = await r.json();
   if (d.ok) { toast('✅ ' + d.message); refreshAll(true); }
@@ -807,19 +775,12 @@ async function settlePayment(id, balance) {
 // ============================================================
 function renderDelivery(inv) {
   const deliveries = inv.filter(i => i.needsDelivery);
-
   if (!deliveries.length) {
     document.getElementById('delTable').innerHTML =
       '<tr><td colspan="6"><div class="empty"><div class="icon">🚚</div>No delivery-required invoices</div></td></tr>';
     return;
   }
-
-  const statusColors = {
-    pending: 'pending',
-    out_for_delivery: 'delivered',
-    delivered: 'paid'
-  };
-
+  const statusColors = { pending: 'pending', out_for_delivery: 'delivered', delivered: 'paid' };
   document.getElementById('delTable').innerHTML = deliveries.map(i => `
     <tr>
       <td>${i.invoice_no}</td>
@@ -850,7 +811,6 @@ async function updateDelivery(id, val) {
 async function loadMoney() {
   const balanceEl = document.getElementById('moneyBalances');
   if (balanceEl) balanceEl.innerHTML = '<div class="stat-card"><h4>Loading balances...</h4><div class="val">⏳</div></div>';
-
   try { await loadMoneyBalances(); } catch (e) { console.error('Balances:', e); }
   try { await loadMoneySummary(); } catch (e) { console.error('Summary:', e); }
   try { await loadDailyFlow(); } catch (e) { console.error('Daily flow:', e); }
@@ -860,7 +820,6 @@ async function loadMoneyBalances() {
   const res = await fetch(API + '/money/balances', { headers: H });
   if (!res.ok) throw new Error(`Balances API ${res.status}`);
   const b = await res.json();
-
   document.getElementById('moneyBalances').innerHTML = `
     <div class="stat-card green"><h4>💵 Cash</h4><div class="val green">${fmt(b.cash?.total)}</div></div>
     <div class="stat-card"><h4>🏦 Bank</h4><div class="val gold">${fmt(b.bank?.total)}</div></div>
@@ -875,35 +834,44 @@ async function loadMoneySummary() {
   const res = await fetch(API + '/money/summary?days=30', { headers: H });
   if (!res.ok) throw new Error(`Summary API ${res.status}`);
   const s = await res.json();
-
   document.getElementById('moneySummary').innerHTML = `
     <div class="stat-card green"><h4>💰 Money In (30d)</h4><div class="val green">${fmt(s.totalIn)}</div></div>
     <div class="stat-card red"><h4>💸 Money Out (30d)</h4><div class="val red">${fmt(s.totalOut)}</div></div>
     <div class="stat-card ${s.netFlow >= 0 ? 'green' : 'red'}"><h4>${s.netFlow >= 0 ? '✅' : '⚠️'} Net Flow</h4><div class="val ${s.netFlow >= 0 ? 'green' : 'red'}">${fmt(s.netFlow)}</div></div>
   `;
-
   const tx = s.transactions || [];
   if (!tx.length) {
     document.getElementById('cashTxTable').innerHTML =
-      '<tr><td colspan="6"><div class="empty"><div class="icon">💵</div>No transactions yet. Create an invoice or add capital to see transactions.</div></td></tr>';
+      '<tr><td colspan="7"><div class="empty"><div class="icon">💵</div>No transactions yet.</div></td></tr>';
     return;
   }
-  document.getElementById('cashTxTable').innerHTML = tx.slice(0, 30).map(t => `
-    <tr>
-      <td>${new Date(t.date).toLocaleDateString()}</td>
-      <td>${t.description || '-'}</td>
-      <td><span class="badge badge-${t.refType === 'invoice' ? 'paid' : 'pending'}">${t.refType || '-'}</span></td>
-      <td>${t.account || '-'}</td>
-      <td style="color:var(--green)">${t.in > 0 ? fmt(t.in) : '-'}</td>
-      <td style="color:var(--red)">${t.out > 0 ? fmt(t.out) : '-'}</td>
-    </tr>`).join('');
+  document.getElementById('cashTxTable').innerHTML = tx.slice(0, 30).map(t => {
+    const typeBadge = t.refType === 'invoice' ? 'paid'
+      : t.refType === 'transfer' ? 'delivered'
+      : t.refType === 'capital' ? 'delivered'
+      : 'pending';
+    return `
+      <tr>
+        <td>${new Date(t.date).toLocaleDateString()}</td>
+        <td>${t.description || '-'}</td>
+        <td><span class="badge badge-${typeBadge}">${t.refType || '-'}</span></td>
+        <td>${t.account || '-'}</td>
+        <td style="color:var(--green)">${t.in > 0 ? fmt(t.in) : '-'}</td>
+        <td style="color:var(--red)">${t.out > 0 ? fmt(t.out) : '-'}</td>
+        <td style="text-align:right;white-space:nowrap">
+          ${t.journalId
+            ? `<button class="btn btn-sm btn-gold" onclick="viewJournalEntry('${t.journalId}')" title="View">👁️</button>
+               <button class="btn btn-sm btn-danger" onclick="deleteJournalEntry('${t.journalId}', '${esc(t.description || 'Transaction')}')" title="Delete">🗑️</button>`
+            : '<span style="color:#666">—</span>'}
+        </td>
+      </tr>`;
+  }).join('');
 }
 
 async function loadDailyFlow() {
   const res = await fetch(API + '/money/daily-flow?days=30', { headers: H });
   if (!res.ok) throw new Error(`Daily flow API ${res.status}`);
   const data = await res.json();
-
   const el = document.getElementById('dailyFlowChart');
   if (!el) return;
   if (!data.length) {
@@ -923,10 +891,6 @@ async function loadDailyFlow() {
           </div>
           <div style="font-size:9px;color:#888;writing-mode:vertical-rl;height:40px">${d.date.slice(5)}</div>
         </div>`).join('')}
-    </div>
-    <div style="display:flex;gap:15px;justify-content:center;padding:10px">
-      <div><span style="display:inline-block;width:12px;height:12px;background:var(--green);border-radius:2px;margin-right:5px"></span>In</div>
-      <div><span style="display:inline-block;width:12px;height:12px;background:var(--red);border-radius:2px;margin-right:5px"></span>Out</div>
     </div>`;
 }
 
@@ -935,7 +899,7 @@ async function migrateJournalAccounts() {
   const r = await fetch(API + '/money/migrate-accounts', { method: 'POST', headers: H });
   const d = await r.json();
   if (d.ok) {
-    toast(`✅ Migrated ${d.updated} journal entries`);
+    toast(`✅ Migrated ${d.updated} entries`);
     setTimeout(() => loadMoney(), 1000);
   } else {
     toast('❌ ' + d.error, 'error');
@@ -959,7 +923,6 @@ async function saveTransfer() {
   };
   if (!data.amount || data.amount <= 0) return alert('Enter valid amount');
   if (data.fromAccount === data.toAccount) return alert('From and To must be different');
-
   const r = await fetch(API + '/money/transfer', { method: 'POST', headers: H, body: JSON.stringify(data) });
   const d = await r.json();
   if (d.ok) { toast('✅ Transfer recorded'); closeModal('transferModal'); loadMoney(); refreshAll(true); }
@@ -1002,8 +965,7 @@ async function loadTrialBalance() {
         <tbody>
           ${tb.accounts.map(a => `
             <tr>
-              <td>${a.account}</td>
-              <td>${a.type}</td>
+              <td>${a.account}</td><td>${a.type}</td>
               <td>${a.debit > 0 ? 'Rs ' + a.debit.toLocaleString() : '-'}</td>
               <td>${a.credit > 0 ? 'Rs ' + a.credit.toLocaleString() : '-'}</td>
             </tr>`).join('')}
@@ -1049,7 +1011,7 @@ async function loadPnL() {
           <b>NET PROFIT</b><b style="color:${p.netProfit >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(p.netProfit)}</b>
         </div>
         <div style="margin-top:20px;padding:15px;background:var(--dark2);border-radius:8px;font-size:14px">
-          📦 Current Inventory Value: <b>${fmt(p.inventory)}</b>
+          📦 Current Inventory: <b>${fmt(p.inventory)}</b>
         </div>
       </div>
     `;
@@ -1058,7 +1020,7 @@ async function loadPnL() {
 }
 
 // ============================================================
-// JOURNAL
+// JOURNAL — Edit & Delete
 // ============================================================
 function renderJournal(list) {
   const filterEl = document.getElementById('journalFilter');
@@ -1079,57 +1041,141 @@ function renderJournal(list) {
   document.getElementById('journalTable').innerHTML = filtered.map(j => {
     const debit = j.lines.reduce((s, l) => s + (l.debit || 0), 0);
     const credit = j.lines.reduce((s, l) => s + (l.credit || 0), 0);
+    const typeBadge = j.refType === 'invoice' ? 'paid'
+      : j.refType === 'expense' ? 'pending'
+      : j.refType === 'purchase' ? 'delivered'
+      : j.refType === 'transfer' ? 'delivered'
+      : 'pending';
     return `<tr>
       <td>${new Date(j.date).toLocaleDateString()}</td>
       <td>${j.description || '-'}</td>
-      <td><span class="badge badge-${j.refType === 'invoice' ? 'paid' : j.refType === 'expense' ? 'pending' : 'delivered'}">${j.refType || '-'}</span></td>
+      <td><span class="badge badge-${typeBadge}">${j.refType || '-'}</span></td>
       <td>${fmt(debit)}</td>
       <td>${fmt(credit)}</td>
-      <td style="text-align:right">
-        <button class="btn btn-sm btn-gold" onclick='showJournalDetail(${JSON.stringify(j).replace(/'/g, "\\'")})'>👁️</button>
-        <button class="btn btn-sm btn-danger" onclick="deleteJournal('${j._id}')">🗑️</button>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn btn-sm btn-gold" onclick="viewJournalEntry('${j._id}')" title="View">👁️</button>
+        <button class="btn btn-sm" onclick="editJournalEntry('${j._id}')" title="Edit">✏️</button>
+        <button class="btn btn-sm btn-danger" onclick="deleteJournalEntry('${j._id}', '${esc(j.description || 'Entry')}')" title="Delete">🗑️</button>
       </td></tr>`;
   }).join('');
 }
 
-function showJournalDetail(j) {
-  const lines = j.lines.map(l => `
-    <tr>
-      <td>${l.account || '-'}</td>
-      <td>${l.accountType || '-'}</td>
-      <td>${l.debit > 0 ? fmt(l.debit) : '-'}</td>
-      <td>${l.credit > 0 ? fmt(l.credit) : '-'}</td>
-    </tr>`).join('');
+async function viewJournalEntry(id) {
+  try {
+    const j = currentJournalCache.find(x => x._id === id) ||
+              DATA.journal.find(x => x._id === id);
+    if (!j) {
+      // Fetch fresh
+      const r = await fetch(API + '/journal', { headers: H });
+      const list = await r.json();
+      j = list.find(x => x._id === id);
+    }
+    if (!j) return toast('❌ Entry not found', 'error');
 
-  let box = document.getElementById('journalDetailBox');
-  if (!box) {
-    box = document.createElement('div');
-    box.id = 'journalDetailBox';
-    box.className = 'panel';
-    box.style.display = 'none';
-    document.getElementById('page-journal').appendChild(box);
+    const lines = j.lines.map(l => `
+      <tr>
+        <td>${l.account || '-'}</td>
+        <td>${l.accountType || '-'}</td>
+        <td>${l.debit > 0 ? fmt(l.debit) : '-'}</td>
+        <td>${l.credit > 0 ? fmt(l.credit) : '-'}</td>
+      </tr>`).join('');
+
+    let box = document.getElementById('journalDetailBox');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'journalDetailBox';
+      box.className = 'panel';
+      box.style.display = 'none';
+      document.getElementById('page-journal').appendChild(box);
+    }
+    box.style.display = 'block';
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+        <h3 style="margin:0">📒 ${j.description || 'Journal Entry'}</h3>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-sm btn-gold" onclick="editJournalEntry('${j._id}')">✏️ Edit</button>
+          <button class="btn btn-sm btn-danger" onclick="deleteJournalEntry('${j._id}', '${esc(j.description || 'Entry')}')">🗑️ Delete</button>
+          <button class="btn btn-sm" onclick="document.getElementById('journalDetailBox').style.display='none'">✕ Close</button>
+        </div>
+      </div>
+      <p style="color:var(--gray);margin-bottom:15px">
+        Date: ${new Date(j.date).toLocaleString()} | Type: ${j.refType || 'manual'}
+      </p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Account</th><th>Type</th><th>Debit</th><th>Credit</th></tr></thead>
+        <tbody>${lines}</tbody>
+      </table></div>
+    `;
+    box.scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+}
+
+async function editJournalEntry(id) {
+  try {
+    let j = currentJournalCache.find(x => x._id === id) ||
+            DATA.journal.find(x => x._id === id);
+    if (!j) {
+      const r = await fetch(API + '/journal', { headers: H });
+      const list = await r.json();
+      j = list.find(x => x._id === id);
+    }
+    if (!j) return toast('❌ Entry not found', 'error');
+
+    window.__editingJournalId = id;
+    document.getElementById('j_desc').value = j.description || '';
+    const rows = document.getElementById('journalRows');
+    rows.innerHTML = '';
+    (j.lines || []).forEach(l => {
+      const row = document.createElement('div');
+      row.innerHTML = `
+        <input placeholder="Account" class="j-acc" value="${escapeAttr(l.account || '')}">
+        <input placeholder="Debit" type="number" class="j-debit" value="${l.debit || ''}">
+        <input placeholder="Credit" type="number" class="j-credit" value="${l.credit || ''}">
+        <button class="btn btn-sm btn-danger" onclick="this.parentElement.remove()">✕</button>
+      `;
+      rows.appendChild(row);
+    });
+
+    document.querySelector('#journalModal h3').textContent = '✏️ Edit Journal Entry';
+    document.querySelector('#journalModal .modal-actions .btn:last-child').textContent = 'Update Entry';
+    openModal('journalModal');
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+}
+
+async function deleteJournalEntry(id, description) {
+  if (!confirm(`⚠️ DELETE කරන්නද?\n\n${description}\n\nමේක undo කරන්න බෑ.`)) return;
+  try {
+    const r = await fetch(API + '/journal/' + id, { method: 'DELETE', headers: H });
+    const d = await r.json();
+    if (!d.ok) return toast('❌ ' + (d.error || 'Failed'), 'error');
+    toast('✅ ' + d.message);
+    await refreshAll(true);
+    if (currentPage === 'money') loadMoney();
+    if (currentPage === 'dash') loadProfitChart();
+    // Hide detail box if open
+    const box = document.getElementById('journalDetailBox');
+    if (box) box.style.display = 'none';
+  } catch (e) {
+    toast('❌ ' + e.message, 'error');
   }
-  box.style.display = 'block';
-  box.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
-      <h3 style="margin:0">📒 ${j.description || 'Journal Entry'}</h3>
-      <button class="btn btn-sm btn-danger" onclick="document.getElementById('journalDetailBox').style.display='none'">✕ Close</button>
-    </div>
-    <p style="color:var(--gray);margin-bottom:15px">Date: ${new Date(j.date).toLocaleString()} | Type: ${j.refType}</p>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Account</th><th>Type</th><th>Debit</th><th>Credit</th></tr></thead>
-      <tbody>${lines}</tbody>
-    </table></div>
-  `;
-  box.scrollIntoView({ behavior: 'smooth' });
 }
 
 function openJournalModal() {
+  window.__editingJournalId = null;
   document.getElementById('j_desc').value = '';
   document.getElementById('journalRows').innerHTML = '';
   addJournalRow();
   addJournalRow();
+  document.querySelector('#journalModal h3').textContent = 'Manual Journal Entry';
+  document.querySelector('#journalModal .modal-actions .btn:last-child').textContent = 'Save Entry';
   openModal('journalModal');
+}
+
+function closeJournalModal() {
+  window.__editingJournalId = null;
+  document.querySelector('#journalModal h3').textContent = 'Manual Journal Entry';
+  document.querySelector('#journalModal .modal-actions .btn:last-child').textContent = 'Save Entry';
+  closeModal('journalModal');
 }
 
 function addJournalRow() {
@@ -1146,23 +1192,50 @@ function addJournalRow() {
 async function saveJournal() {
   const lines = [];
   document.querySelectorAll('#journalRows > div').forEach(row => {
-    const account = row.querySelector('.j-acc').value;
+    const account = row.querySelector('.j-acc').value.trim();
     const debit = parseFloat(row.querySelector('.j-debit').value) || 0;
     const credit = parseFloat(row.querySelector('.j-credit').value) || 0;
-    if (account) lines.push({ account, debit, credit });
+    if (account && (debit > 0 || credit > 0)) lines.push({ account, debit, credit });
   });
-  if (!lines.length) return alert('Add lines');
-  const r = await fetch(API + '/journal', {
-    method: 'POST', headers: H,
-    body: JSON.stringify({ description: document.getElementById('j_desc').value, lines })
-  });
-  if ((await r.json()).id) { toast('✅ Entry saved'); closeModal('journalModal'); refreshAll(true); }
-}
 
-async function deleteJournal(id) {
-  if (!confirmDelete('Journal entry?')) return;
-  const r = await fetch(API + '/journal/' + id, { method: 'DELETE', headers: H });
-  if ((await r.json()).ok) { toast('✅ Deleted'); refreshAll(true); }
+  if (!lines.length) return alert('Add at least one line with account + amount');
+
+  const td = lines.reduce((s, l) => s + l.debit, 0);
+  const tc = lines.reduce((s, l) => s + l.credit, 0);
+  if (Math.abs(td - tc) > 0.01) {
+    return alert(`⚠️ Not balanced!\nDebit: ${td}\nCredit: ${tc}\n\nBoth sides must be equal.`);
+  }
+
+  const description = document.getElementById('j_desc').value || 'Manual entry';
+  const editId = window.__editingJournalId;
+
+  try {
+    let r, d;
+    if (editId) {
+      r = await fetch(API + '/journal/' + editId, {
+        method: 'PUT', headers: H,
+        body: JSON.stringify({ description, lines })
+      });
+      d = await r.json();
+      if (!d.ok) return toast('❌ ' + (d.error || 'Failed'), 'error');
+      toast('✅ Entry updated');
+    } else {
+      r = await fetch(API + '/journal', {
+        method: 'POST', headers: H,
+        body: JSON.stringify({ description, lines })
+      });
+      d = await r.json();
+      if (!d.id) return toast('❌ ' + (d.error || 'Failed'), 'error');
+      toast('✅ Entry created');
+    }
+
+    window.__editingJournalId = null;
+    closeJournalModal();
+    await refreshAll(true);
+    if (currentPage === 'money') loadMoney();
+  } catch (e) {
+    toast('❌ ' + e.message, 'error');
+  }
 }
 
 // ============================================================
@@ -1193,7 +1266,6 @@ async function editExpense(e) {
   if (amount === null) return;
   const category = prompt('Category:', e.category || '');
   if (category === null) return;
-
   const r = await fetch(API + '/expenses/' + e._id, {
     method: 'PUT', headers: H,
     body: JSON.stringify({ title, amount: parseFloat(amount) || 0, category })
@@ -1233,46 +1305,34 @@ async function loadSettings() {
   const s = await fetch(API + '/settings').then(r => r.json());
   document.getElementById('st_brand').value = s.brand_name || '';
   document.getElementById('st_wa').value = s.whatsapp || '';
-
   const logoUrl = s.logo_url || '';
   const preview = document.getElementById('logoPreview');
   const fallback = document.getElementById('logoPreviewFallback');
-
   if (logoUrl && (logoUrl.startsWith('data:') || logoUrl.startsWith('http'))) {
     preview.src = logoUrl;
     preview.style.display = 'block';
     fallback.style.display = 'none';
-    preview.onerror = () => {
-      preview.style.display = 'none';
-      fallback.style.display = 'block';
-    };
+    preview.onerror = () => { preview.style.display = 'none'; fallback.style.display = 'block'; };
     document.getElementById('logoUrlText').textContent =
       logoUrl.startsWith('data:')
-        ? '✅ Logo saved as Base64 (' + (logoUrl.length / 1024).toFixed(1) + 'KB) — Safe from restarts'
-        : '✅ External URL: ' + logoUrl;
+        ? '✅ Base64 (' + (logoUrl.length / 1024).toFixed(1) + 'KB)'
+        : '✅ ' + logoUrl;
   } else {
     preview.style.display = 'none';
     fallback.style.display = 'block';
-    document.getElementById('logoUrlText').textContent =
-      logoUrl ? '⚠️ Old file path (may not load): ' + logoUrl + ' — Please re-upload' : '❌ No logo uploaded yet';
+    document.getElementById('logoUrlText').textContent = logoUrl ? '⚠️ Old path: ' + logoUrl : '❌ No logo';
   }
 }
 
 async function uploadLogo() {
   const f = document.getElementById('logoFile').files[0];
   if (!f) return alert('Choose a file first');
-
-  // Validate size
   if (f.size > 5 * 1024 * 1024) return alert('File too large (max 5MB)');
-  if (f.size < 100) return alert('File too small (invalid image)');
-
   const fd = new FormData();
   fd.append('logo', f);
-
   const btn = event.target;
   btn.disabled = true;
   btn.textContent = '⏳ Uploading...';
-
   try {
     const r = await fetch(API + '/upload-logo', { method: 'POST', headers: HA, body: fd });
     const d = await r.json();
