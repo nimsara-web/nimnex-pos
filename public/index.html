@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NIMNEX BRAND POS</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="login-body">
+  <div class="login-box">
+    <img id="loginLogo" src="/uploads/logo.jpg" alt="NIMNEX" onerror="this.style.display='none'">
+    <h1>NIMNEX <span>BRAND</span></h1>
+    <p class="tagline">Business Management POS</p>
+    <input id="u" placeholder="Username" value="admin">
+    <input id="p" type="password" placeholder="Password" value="nimnex123">
+    <button onclick="login()">Login</button>
+    <p class="err" id="err"></p>
+    <div class="social">
+      <p>📱 WhatsApp: 0784280074</p>
+      <p>FB / TikTok / WhatsApp — NIMNEX BRAND</p>
+    </div>
+  </div>
+<script>
+async function login(){
+  const u = document.getElementById('u').value;
+  const p = document.getElementById('p').value;
+  const r = await fetch('/api/login', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({username:u, password:p})
+  });
+  const d = await r.json();
+  if(d.token){
+    localStorage.setItem('token', d.token);
+    location.href = '/dashboard.html';
+  } else {
+    document.getElementById('err').textContent = '❌ Invalid login';
+  }
+}
+</script>
+</body>
+</html>
