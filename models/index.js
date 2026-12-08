@@ -79,7 +79,7 @@ const purchaseSchema = new mongoose.Schema({
   date: { type: Date, default: Date.now }
 }, { timestamps: true });
 
-// ============ INVOICE (with item-level delivery) ============
+// ============ INVOICE (item-level delivery) ============
 const invoiceItemSchema = new mongoose.Schema({
   item_id: mongoose.Schema.Types.ObjectId,
   item_name: String,
@@ -117,7 +117,7 @@ const invoiceSchema = new mongoose.Schema({
   notes: String
 }, { timestamps: true });
 
-// ============ JOURNAL ============
+// ============ JOURNAL (with account types) ============
 const journalEntrySchema = new mongoose.Schema({
   date: { type: Date, default: Date.now },
   ref: String,
@@ -125,6 +125,7 @@ const journalEntrySchema = new mongoose.Schema({
   description: String,
   lines: [{
     account: String,
+    accountType: String,
     debit: { type: Number, default: 0 },
     credit: { type: Number, default: 0 }
   }],
