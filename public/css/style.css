@@ -190,3 +190,38 @@ select option:checked{background:var(--gold);color:var(--black)}
   body{background:#fff;color:#000}
   .panel{background:#fff;border:1px solid #ccc}
 }
+
+/* ============================================================
+   NIMNEX POS v4.0 — Additions
+   ============================================================ */
+#variantRows > div{display:flex;gap:6px;margin-bottom:6px;align-items:stretch}
+#variantRows input{font-size:13px;padding:8px;background:var(--black);border:1px solid #333;color:#fff;border-radius:6px}
+#variantRows .v-size,#variantRows .v-color{flex:1;min-width:60px}
+#variantRows .v-stock{width:70px}
+#variantRows .v-barcode{flex:1.5;min-width:100px}
+#variantRows button{padding:6px 10px;font-size:12px;background:var(--red);color:#fff;border:none;border-radius:6px;cursor:pointer}
+
+#journalRows > div{display:flex;gap:6px;margin-bottom:6px;align-items:stretch}
+#journalRows input{font-size:13px;padding:8px;background:var(--black);border:1px solid #333;color:#fff;border-radius:6px}
+#journalRows .j-acc{flex:2;min-width:100px}
+#journalRows .j-debit,#journalRows .j-credit{width:90px}
+#journalRows button{padding:6px 10px;font-size:12px;background:var(--red);color:#fff;border:none;border-radius:6px;cursor:pointer}
+
+.toast{position:fixed;bottom:30px;right:30px;background:var(--dark2);border:1px solid var(--gold);color:var(--white);padding:15px 20px;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,0.5);z-index:2000;max-width:300px;font-size:14px;animation:toastIn .3s ease}
+.toast.success{border-color:var(--green);color:var(--green)}
+.toast.error{border-color:var(--red);color:var(--red)}
+@keyframes toastIn{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
+
+.empty{text-align:center;padding:40px 20px;color:var(--gray);font-size:14px}
+.empty .icon{font-size:40px;margin-bottom:10px;opacity:.5}
+
+#offlineBadge{animation:pulse 2s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.5}}
+
+/* Print styles for receipt */
+@media print{
+  .actions,#offlineBadge,.sidebar,.topbar,.menu-toggle,.btn{display:none !important}
+  .main{margin-left:0;padding:0}
+  body{background:#fff;color:#000}
+  .panel{background:#fff;border:1px solid #ccc}
+}
