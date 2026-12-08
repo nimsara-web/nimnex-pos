@@ -13,7 +13,7 @@
       <img id="logo" src="" style="max-width:80px;border-radius:8px;margin-bottom:10px;display:none" onerror="this.style.display='none'">
       <div id="logoPlaceholder" style="width:80px;height:80px;margin:0 auto 10px;background:var(--white);border:2px solid var(--gold);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:32px;color:var(--black);font-weight:900">N<span style="color:var(--red)">X</span></div>
       <h2>NIMNEX <span>BRAND</span></h2>
-      <p>POS SYSTEM v3.5</p>
+      <p>POS SYSTEM v3.6</p>
     </div>
     <nav class="nav">
       <a href="#" class="active" onclick="showPage('dash',this);return false"><span class="ico">📊</span> Dashboard</a>
@@ -219,7 +219,7 @@
 
       <div class="panel">
         <h3>📋 Recent Cash Transactions</h3>
-        <div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Type</th><th>Account</th><th>Money In</th><th>Money Out</th></tr></thead><tbody id="cashTxTable"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Type</th><th>Account</th><th>Money In</th><th>Money Out</th><th>Actions</th></tr></thead><tbody id="cashTxTable"></tbody></table></div>
       </div>
     </div>
 
@@ -435,7 +435,7 @@
       <button class="btn btn-sm btn-gold" onclick="addJournalRow()" style="margin-top:8px">+ Add Line</button>
     </div>
     <div class="modal-actions">
-      <button class="btn btn-danger" onclick="closeModal('journalModal')">Cancel</button>
+      <button class="btn btn-danger" onclick="closeJournalModal()">Cancel</button>
       <button class="btn" onclick="saveJournal()">Save Entry</button>
     </div>
   </div>
