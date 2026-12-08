@@ -15,7 +15,7 @@
       <img id="logo" src="" style="max-width:80px;border-radius:8px;margin-bottom:10px;display:none" onerror="this.style.display='none'">
       <div id="logoPlaceholder" style="width:80px;height:80px;margin:0 auto 10px;background:var(--white);border:2px solid var(--gold);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:32px;color:var(--black);font-weight:900">N<span style="color:var(--red)">X</span></div>
       <h2>NIMNEX <span>BRAND</span></h2>
-      <p>POS v4.1</p>
+      <p>POS v4.4</p>
     </div>
     <nav class="nav">
       <a href="#" class="active" onclick="showPage('dash',this);return false"><span class="ico">📊</span> Dashboard</a>
@@ -61,7 +61,6 @@
     <div id="page-newbill" style="display:none">
       <div class="panel">
         <h3 id="billTitle">Create New Invoice</h3>
-
         <div class="form-group">
           <label>Select Existing Customer</label>
           <select id="customerSelect" onchange="onCustomerSelect()">
@@ -74,7 +73,6 @@
         </div>
         <div class="form-group"><label>Customer Address</label><input id="b_caddr"></div>
 
-        <!-- DELIVERY CHECKBOX -->
         <div class="form-group" style="padding:15px;background:var(--dark2);border-radius:10px;border:1px solid var(--dark3);margin-bottom:15px">
           <label class="form-check" style="margin:0;font-size:15px;color:var(--white);font-weight:600;cursor:pointer">
             <input type="checkbox" id="deliveryToggle" onchange="onDeliveryToggle()" style="width:20px;height:20px">
@@ -85,19 +83,24 @@
           </p>
         </div>
 
-        <!-- DELIVERY SECTION -->
         <div id="deliverySection" style="display:none;padding:15px;background:var(--dark2);border-radius:10px;border:1px solid var(--gold);margin-bottom:15px">
           <h4 style="color:var(--gold);margin-bottom:12px;font-size:14px">🚚 Delivery Details</h4>
           <div class="form-row">
             <div class="form-group">
               <label>Delivery Area</label>
-              <select id="b_delivery_area" onchange="onAreaChange()">
-                <option value="">-- Select Area --</option>
-              </select>
+              <div style="display:flex;gap:6px">
+                <select id="b_delivery_area" onchange="onAreaChange()" style="flex:1">
+                  <option value="">-- Select Area --</option>
+                </select>
+                <button type="button" class="btn btn-sm btn-gold" onclick="openQuickAddArea()" title="Add new area" style="padding:8px 12px;font-size:16px">➕</button>
+                <button type="button" class="btn btn-sm btn-outline" onclick="refreshAreasInBill()" title="Refresh areas" style="padding:8px 12px;font-size:16px">🔄</button>
+              </div>
+              <p style="font-size:10px;color:var(--gray);margin-top:4px">➕ = අලුත් area, 🔄 = refresh</p>
             </div>
             <div class="form-group">
               <label>Delivery Fee</label>
-              <input id="b_delivery_fee" type="number" value="0" readonly style="background:#222">
+              <input id="b_delivery_fee" type="number" value="0" step="0.01" oninput="updateTotals()" style="background:var(--black);color:var(--gold);font-weight:bold">
+              <p style="font-size:10px;color:var(--gray);margin-top:4px">Auto-fill + override කරන්න පුළුවන්</p>
             </div>
           </div>
           <div class="form-group">
@@ -113,7 +116,6 @@
           <div class="form-group"><label>Delivery Notes</label><input id="b_recipient_notes" placeholder="e.g. Call before delivery"></div>
         </div>
 
-        <!-- PICKUP SECTION -->
         <div id="pickupSection" style="display:none;padding:15px;background:var(--dark2);border-radius:10px;border:1px solid var(--dark2);margin-bottom:15px">
           <h4 style="color:var(--gold);margin-bottom:12px;font-size:14px">📍 Pickup Details</h4>
           <div class="form-group">
@@ -242,11 +244,52 @@
     <!-- DELIVERY -->
     <div id="page-delivery" style="display:none">
       <div class="panel">
-        <h3>🚚 Delivery Tracking</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px;flex-wrap:wrap;gap:10px">
+          <h3 style="margin:0">🚚 Delivery Tracking</h3>
+          <button class="btn btn-sm btn-outline" onclick="showPage('areas',document.querySelectorAll('.nav a')[14])">📍 Manage Areas (Fees)</button>
+        </div>
         <p style="font-size:12px;color:var(--gray);margin-bottom:15px">
-          Delivery checkbox ✅ දාලා invoice හදන ඒවා විතරයි මෙතන පෙන්නන්නේ.
+          Delivery checkbox ✅ දාලා invoice හදන ඒවා විතරයි මෙතන පෙන්නන්නේ. Edit කරන්න ✏️ button click කරන්න.
         </p>
-        <div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Recipient</th><th>Area / Address</th><th>Fee</th><th>Balance</th><th>Status</th><th>Action</th></tr></thead><tbody id="delTable"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Recipient</th><th>Area / Address</th><th>Fee</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead><tbody id="delTable"></tbody></table></div>
+      </div>
+
+      <div id="deliveryEditBox" style="display:none" class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+          <h3 style="margin:0">✏️ Edit Delivery — <span id="delEditInvoiceNo"></span></h3>
+          <button class="btn btn-sm btn-danger" onclick="document.getElementById('deliveryEditBox').style.display='none'">✕ Close</button>
+        </div>
+        <input type="hidden" id="delEditInvoiceId">
+        <div class="form-row">
+          <div class="form-group">
+            <label>Delivery Area</label>
+            <select id="delEditArea" onchange="onDelEditAreaChange()">
+              <option value="">-- Select Area --</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Delivery Fee</label>
+            <input id="delEditFee" type="number" step="0.01" value="0" oninput="updateDeliveryFeeNote()">
+          </div>
+        </div>
+        <p id="delFeeNote" style="font-size:12px;color:var(--gold);margin-bottom:10px"></p>
+        <div class="form-group">
+          <label>Delivery Status</label>
+          <select id="delEditStatus">
+            <option value="pending">⏳ Pending</option>
+            <option value="out_for_delivery">🚚 Out for Delivery</option>
+            <option value="delivered">✅ Delivered</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label>Recipient Name</label><input id="delEditRecName"></div>
+          <div class="form-group"><label>Recipient Phone</label><input id="delEditRecPhone"></div>
+        </div>
+        <div class="form-group"><label>Recipient Address</label><input id="delEditRecAddr"></div>
+        <div class="form-group"><label>Delivery Address (on invoice)</label><input id="delEditAddr"></div>
+        <div class="form-group"><label>Delivery Notes</label><input id="delEditNotes"></div>
+        <button class="btn btn-gold" style="width:100%;margin-top:10px" onclick="saveDeliveryEdit()">💾 Save Changes</button>
+        <button class="btn btn-danger" style="width:100%;margin-top:10px" onclick="document.getElementById('deliveryEditBox').style.display='none'">✕ Cancel</button>
       </div>
     </div>
 
@@ -349,11 +392,24 @@
     <!-- AREAS -->
     <div id="page-areas" style="display:none">
       <div class="panel">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
-          <h3 style="margin:0">📍 Delivery Areas</h3>
-          <button class="btn btn-gold" onclick="openAreaModal()">+ Add Area</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px;flex-wrap:wrap;gap:10px">
+          <h3 style="margin:0">📍 Delivery Areas & Fees</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <input id="areaSearch" placeholder="🔍 Search area..." oninput="renderAreas(DATA.areas)"
+              style="padding:8px 12px;background:var(--black);border:1px solid #333;color:#fff;border-radius:8px;font-size:13px;min-width:180px">
+            <button class="btn btn-gold" onclick="openAreaModal()">+ Add Area</button>
+          </div>
         </div>
-        <div class="table-wrap"><table><thead><tr><th>Area</th><th>Delivery Fee</th><th>Active</th><th>Actions</th></tr></thead><tbody id="areasTable"></tbody></table></div>
+        <p style="font-size:12px;color:var(--gray);margin-bottom:15px">
+          ✏️ <b>Edit</b> click කරලා area නම + fee වෙනස් කරන්න. <br>
+          💡 Fee වෙනස් කරාම <b>අලුත් invoices</b> වලට auto apply වෙයි.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Area Name</th><th>Delivery Fee</th><th>Active</th><th>Actions</th></tr></thead>
+            <tbody id="areasTable"></tbody>
+          </table>
+        </div>
       </div>
     </div>
 
@@ -424,7 +480,7 @@
   </main>
 </div>
 
-<!-- ITEM MODAL -->
+<!-- MODALS -->
 <div class="modal" id="itemModal">
   <div class="modal-content">
     <h3>Item</h3>
@@ -464,7 +520,6 @@
   </div>
 </div>
 
-<!-- CUSTOMER MODAL -->
 <div class="modal" id="custModal">
   <div class="modal-content">
     <h3>Customer</h3>
@@ -483,7 +538,6 @@
   </div>
 </div>
 
-<!-- SUPPLIER MODAL -->
 <div class="modal" id="supModal">
   <div class="modal-content">
     <h3>Supplier</h3>
@@ -499,7 +553,6 @@
   </div>
 </div>
 
-<!-- PURCHASE MODAL -->
 <div class="modal" id="purchaseModal">
   <div class="modal-content" style="max-width:700px">
     <h3>New Purchase</h3>
@@ -525,7 +578,6 @@
   </div>
 </div>
 
-<!-- CUSTOM ORDER MODAL -->
 <div class="modal" id="customOrderModal">
   <div class="modal-content" style="max-width:750px">
     <h3>🎨 Custom Order</h3>
@@ -574,7 +626,6 @@
   </div>
 </div>
 
-<!-- JOURNAL MODAL -->
 <div class="modal" id="journalModal">
   <div class="modal-content">
     <h3>Journal Entry</h3>
@@ -590,7 +641,6 @@
   </div>
 </div>
 
-<!-- TRANSFER MODAL -->
 <div class="modal" id="transferModal">
   <div class="modal-content">
     <h3>🔄 Transfer</h3>
@@ -605,7 +655,6 @@
   </div>
 </div>
 
-<!-- CAPITAL MODAL -->
 <div class="modal" id="capitalModal">
   <div class="modal-content">
     <h3 id="capitalTitle">Capital</h3>
@@ -619,7 +668,6 @@
   </div>
 </div>
 
-<!-- AREA MODAL -->
 <div class="modal" id="areaModal">
   <div class="modal-content">
     <h3>Area</h3>
@@ -634,16 +682,26 @@
   </div>
 </div>
 
+<div class="modal" id="quickAreaModal">
+  <div class="modal-content">
+    <h3>📍 Add New Delivery Area</h3>
+    <div class="form-group"><label>Area Name</label><input id="qa_name" placeholder="e.g. Colombo 7"></div>
+    <div class="form-group"><label>Delivery Fee (Rs)</label><input id="qa_fee" type="number" step="0.01" value="0" placeholder="0.00"></div>
+    <label class="form-check"><input type="checkbox" id="qa_active" checked> Active (New Bills වලට පෙන්නන්න)</label>
+    <div class="modal-actions">
+      <button class="btn btn-danger" onclick="closeModal('quickAreaModal')">Cancel</button>
+      <button class="btn btn-gold" onclick="saveQuickArea()">Save & Use</button>
+    </div>
+  </div>
+</div>
+
 <script src="/js/dashboard.js"></script>
 <script>
-// PWA registration
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').then(reg => {
     console.log('✅ SW registered');
   }).catch(e => console.warn('SW failed:', e));
 }
-
-// Online/offline badge
 function updateOnlineStatus() {
   const badge = document.getElementById('offlineBadge');
   if (badge) badge.style.display = navigator.onLine ? 'none' : 'block';
