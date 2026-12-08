@@ -12,7 +12,7 @@
     <div class="brand">
       <img id="logo" src="/uploads/logo.jpg" style="max-width:80px;border-radius:8px;margin-bottom:10px" onerror="this.style.display='none'">
       <h2>NIMNEX <span>BRAND</span></h2>
-      <p>POS SYSTEM</p>
+      <p>POS SYSTEM v3</p>
     </div>
     <nav class="nav">
       <a href="#" class="active" onclick="showPage('dash',this)"><span class="ico">📊</span> Dashboard</a>
@@ -20,7 +20,10 @@
       <a href="#" onclick="showPage('invoices',this)"><span class="ico">📄</span> Invoices</a>
       <a href="#" onclick="showPage('items',this)"><span class="ico">📦</span> Items</a>
       <a href="#" onclick="showPage('customers',this)"><span class="ico">👥</span> Customers</a>
+      <a href="#" onclick="showPage('suppliers',this)"><span class="ico">🏭</span> Suppliers</a>
+      <a href="#" onclick="showPage('purchases',this)"><span class="ico">📥</span> Purchases</a>
       <a href="#" onclick="showPage('delivery',this)"><span class="ico">🚚</span> Delivery</a>
+      <a href="#" onclick="showPage('journal',this)"><span class="ico">📒</span> Journal</a>
       <a href="#" onclick="showPage('expenses',this)"><span class="ico">💰</span> Expenses</a>
       <a href="#" onclick="showPage('settings',this)"><span class="ico">⚙️</span> Settings</a>
       <a href="#" onclick="logout()"><span class="ico">🚪</span> Logout</a>
@@ -37,9 +40,10 @@
     <!-- DASHBOARD -->
     <div id="page-dash">
       <div class="stats-grid" id="statsGrid"></div>
+      <div class="panel"><h3>Daily Profit (Last 30 days)</h3><div id="profitChart" style="height:250px"></div></div>
       <div class="panel">
         <h3>Recent Invoices</h3>
-        <div style="overflow-x:auto"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Total</th><th>Balance</th><th>Status</th></tr></thead><tbody id="recentInv"></tbody></table></div>
+        <div style="overflow-x:auto"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Total</th><th>Profit</th><th>Balance</th><th>Status</th></tr></thead><tbody id="recentInv"></tbody></table></div>
       </div>
     </div>
 
@@ -47,34 +51,63 @@
     <div id="page-newbill" style="display:none">
       <div class="panel">
         <h3>Create New Invoice</h3>
+
+        <div class="form-group">
+          <label>Select Existing Customer (or type new below)</label>
+          <select id="customerSelect" onchange="onCustomerSelect()" style="width:100%;padding:11px;background:var(--black);border:1px solid #333;color:#fff;border-radius:8px">
+            <option value="">-- Walk-in Customer --</option>
+          </select>
+        </div>
+
         <div class="form-row">
           <div class="form-group"><label>Customer Name</label><input id="b_cname" placeholder="Walk-in Customer"></div>
           <div class="form-group"><label>Phone</label><input id="b_cphone" placeholder="07X XXX XXXX"></div>
         </div>
-        <div class="form-group"><label>Address</label><input id="b_caddr" placeholder="Customer address"></div>
-        <div class="form-group"><label>Delivery Address (if different)</label><input id="b_daddr" placeholder="Delivery address"></div>
+        <div class="form-group"><label>Address</label><input id="b_caddr"></div>
+        <div class="form-group"><label>Delivery Address</label><input id="b_daddr"></div>
+
         <div class="form-group">
           <label>Add Item</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <select id="itemSelect" style="flex:2;min-width:200px;padding:11px;background:var(--black);border:1px solid #333;color:#fff;border-radius:8px"></select>
+            <select id="itemSelect" onchange="onItemSelect()" style="flex:2;min-width:200px;padding:11px;background:var(--black);border:1px solid #333;color:#fff;border-radius:8px"></select>
+            <select id="variantSelect" style="flex:1;min-width:150px;padding:11px;background:var(--black);border:1px solid #333;color:#fff;border-radius:8px;display:none"></select>
             <input id="itemQty" type="number" value="1" min="1" style="width:80px;padding:11px;background:var(--black);border:1px solid #333;color:#fff;border-radius:8px">
             <button class="btn btn-gold" onclick="addItem()">+ Add</button>
           </div>
         </div>
-        <div style="overflow-x:auto;margin-top:15px"><table><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Total</th><th></th></tr></thead><tbody id="billItems"></tbody></table></div>
+
+        <div style="overflow-x:auto;margin-top:15px"><table><thead><tr><th>Item</th><th>Size</th><th>Color</th><th>Qty</th><th>Price</th><th>Total</th><th></th></tr></thead><tbody id="billItems"></tbody></table></div>
+
         <div class="form-row" style="margin-top:15px">
           <div class="form-group"><label>Discount</label><input id="b_discount" type="number" value="0"></div>
-          <div class="form-group"><label>Paid Amount</label><input id="b_paid" type="number" value="0"></div>
+          <div class="form-group">
+            <label>Payment Type</label>
+            <select id="b_ptype" onchange="onPayTypeChange()">
+              <option value="pay_now">Pay Now (Cash/Card)</option>
+              <option value="cod">Cash on Delivery</option>
+              <option value="credit">Credit (Pay Later)</option>
+            </select>
+          </div>
         </div>
-        <div class="form-group"><label>Payment Method</label><select id="b_pmethod"><option>cash</option><option>card</option><option>bank transfer</option><option>online</option></select></div>
+
+        <div class="form-row">
+          <div class="form-group"><label>Paid Amount</label><input id="b_paid" type="number" value="0"></div>
+          <div class="form-group"><label>Payment Method</label>
+            <select id="b_pmethod"><option>cash</option><option>card</option><option>bank transfer</option><option>online</option></select>
+          </div>
+        </div>
+
         <div class="form-group"><label>Notes</label><textarea id="b_notes" rows="2"></textarea></div>
+
         <div style="background:var(--dark2);padding:15px;border-radius:10px;margin-top:10px">
           <div style="display:flex;justify-content:space-between"><span>Subtotal:</span><b id="sSub">0.00</b></div>
           <div style="display:flex;justify-content:space-between"><span>Discount:</span><b id="sDisc">0.00</b></div>
           <div style="display:flex;justify-content:space-between;color:var(--gold);font-size:18px;margin-top:6px"><span>Total:</span><b id="sTotal">0.00</b></div>
           <div style="display:flex;justify-content:space-between;color:var(--red)"><span>Balance:</span><b id="sBal">0.00</b></div>
         </div>
-        <button class="btn" style="width:100%;margin-top:15px" onclick="saveInvoice()">💾 Save Invoice</button>
+
+        <button class="btn" style="width:100%;margin-top:15px" onclick="saveInvoice(false)">💾 Save Invoice</button>
+        <button class="btn btn-gold" style="width:100%;margin-top:10px" onclick="saveInvoice(true)">⚡ Pay & Print</button>
       </div>
     </div>
 
@@ -82,7 +115,7 @@
     <div id="page-invoices" style="display:none">
       <div class="panel">
         <h3>All Invoices</h3>
-        <div style="overflow-x:auto"><table><thead><tr><th>No</th><th>Customer</th><th>Total</th><th>Paid</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead><tbody id="invTable"></tbody></table></div>
+        <div style="overflow-x:auto"><table><thead><tr><th>No</th><th>Customer</th><th>Type</th><th>Total</th><th>Paid</th><th>Balance</th><th>Profit</th><th>Status</th><th>Actions</th></tr></thead><tbody id="invTable"></tbody></table></div>
       </div>
     </div>
 
@@ -90,10 +123,10 @@
     <div id="page-items" style="display:none">
       <div class="panel">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
-          <h3 style="margin:0">Items / Products</h3>
+          <h3 style="margin:0">Items</h3>
           <button class="btn btn-gold" onclick="openItemModal()">+ Add Item</button>
         </div>
-        <div style="overflow-x:auto"><table><thead><tr><th>Code</th><th>Name</th><th>Category</th><th>Price</th><th>Stock</th><th>Actions</th></tr></thead><tbody id="itemsTable"></tbody></table></div>
+        <div style="overflow-x:auto"><table><thead><tr><th>Code</th><th>Name</th><th>Category</th><th>Variants</th><th>Cost</th><th>Price</th><th>Stock</th><th>Supplier</th><th>Actions</th></tr></thead><tbody id="itemsTable"></tbody></table></div>
       </div>
     </div>
 
@@ -104,7 +137,29 @@
           <h3 style="margin:0">Customers</h3>
           <button class="btn btn-gold" onclick="openCustModal()">+ Add Customer</button>
         </div>
-        <div style="overflow-x:auto"><table><thead><tr><th>Name</th><th>Phone</th><th>Address</th></tr></thead><tbody id="custTable"></tbody></table></div>
+        <div style="overflow-x:auto"><table><thead><tr><th>Name</th><th>Phone</th><th>Address</th><th>Actions</th></tr></thead><tbody id="custTable"></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- SUPPLIERS -->
+    <div id="page-suppliers" style="display:none">
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+          <h3 style="margin:0">Suppliers</h3>
+          <button class="btn btn-gold" onclick="openSupModal()">+ Add Supplier</button>
+        </div>
+        <div style="overflow-x:auto"><table><thead><tr><th>Name</th><th>Company</th><th>Phone</th><th>Total Paid</th><th>Owed</th><th>Actions</th></tr></thead><tbody id="supTable"></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- PURCHASES -->
+    <div id="page-purchases" style="display:none">
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+          <h3 style="margin:0">Stock Purchases</h3>
+          <button class="btn btn-gold" onclick="openPurchaseModal()">+ New Purchase</button>
+        </div>
+        <div style="overflow-x:auto"><table><thead><tr><th>No</th><th>Supplier</th><th>Total</th><th>Paid</th><th>Balance</th><th>Date</th></tr></thead><tbody id="purTable"></tbody></table></div>
       </div>
     </div>
 
@@ -112,7 +167,18 @@
     <div id="page-delivery" style="display:none">
       <div class="panel">
         <h3>Delivery Tracking</h3>
-        <div style="overflow-x:auto"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Address</th><th>Status</th><th>Action</th></tr></thead><tbody id="delTable"></tbody></table></div>
+        <div style="overflow-x:auto"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Address</th><th>Payment</th><th>Delivery</th><th>Action</th></tr></thead><tbody id="delTable"></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- JOURNAL -->
+    <div id="page-journal" style="display:none">
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+          <h3 style="margin:0">Journal (Accounting)</h3>
+          <button class="btn btn-gold" onclick="openJournalModal()">+ Manual Entry</button>
+        </div>
+        <div style="overflow-x:auto"><table><thead><tr><th>Date</th><th>Description</th><th>Ref Type</th><th>Debits</th><th>Credits</th></tr></thead><tbody id="journalTable"></tbody></table></div>
       </div>
     </div>
 
@@ -124,7 +190,7 @@
           <div class="form-group"><label>Title</label><input id="ex_title"></div>
           <div class="form-group"><label>Amount</label><input id="ex_amount" type="number"></div>
         </div>
-        <div class="form-group"><label>Category</label><input id="ex_cat" placeholder="e.g. transport, stock"></div>
+        <div class="form-group"><label>Category</label><input id="ex_cat"></div>
         <button class="btn" onclick="saveExpense()">+ Add Expense</button>
         <div style="overflow-x:auto;margin-top:15px"><table><thead><tr><th>Title</th><th>Amount</th><th>Category</th><th>Date</th></tr></thead><tbody id="expTable"></tbody></table></div>
       </div>
@@ -133,27 +199,23 @@
     <!-- SETTINGS -->
     <div id="page-settings" style="display:none">
       <div class="panel">
-        <h3>Brand & Logo Settings</h3>
-        <div class="form-group">
-          <label>Upload Logo (JPG / PNG)</label>
+        <h3>Brand Settings</h3>
+        <div class="form-group"><label>Upload Logo</label>
           <input type="file" id="logoFile" accept="image/*">
-          <button class="btn btn-gold" onclick="uploadLogo()" style="margin-top:8px">Upload Logo</button>
+          <button class="btn btn-gold" onclick="uploadLogo()" style="margin-top:8px">Upload</button>
           <p id="logoUrlText" style="font-size:12px;color:var(--gray);margin-top:8px"></p>
         </div>
         <div class="form-row">
           <div class="form-group"><label>Brand Name</label><input id="st_brand"></div>
           <div class="form-group"><label>WhatsApp</label><input id="st_wa"></div>
         </div>
-        <button class="btn" onclick="saveSettings()">Save Settings</button>
+        <button class="btn" onclick="saveSettings()">Save</button>
       </div>
       <div class="panel">
-        <h3>About</h3>
-        <p style="color:var(--gray);font-size:14px;line-height:1.8">
-          NIMNEX BRAND POS System<br>
-          📱 WhatsApp: 0784280074<br>
-          📘 Facebook / TikTok: NIMNEX BRAND<br>
-          Designed for multi-shop business management.
-        </p>
+        <h3>Change Password</h3>
+        <div class="form-group"><label>Old Password</label><input id="pw_old" type="password"></div>
+        <div class="form-group"><label>New Password</label><input id="pw_new" type="password"></div>
+        <button class="btn" onclick="changePassword()">Change Password</button>
       </div>
     </div>
 
@@ -170,12 +232,37 @@
       <div class="form-group"><label>Name</label><input id="i_name"></div>
     </div>
     <div class="form-row">
-      <div class="form-group"><label>Category</label><input id="i_cat"></div>
-      <div class="form-group"><label>Price</label><input id="i_price" type="number"></div>
+      <div class="form-group"><label>Category</label>
+        <input id="i_cat" list="catList" placeholder="e.g. T-Shirt, Pant">
+        <datalist id="catList">
+          <option value="T-Shirt"><option value="Custom T-Shirt"><option value="Shirt">
+          <option value="Pant"><option value="Dress"><option value="Accessories">
+        </datalist>
+      </div>
+      <div class="form-group"><label>Sub Category</label><input id="i_subcat" placeholder="e.g. Printed"></div>
     </div>
     <div class="form-row">
-      <div class="form-group"><label>Cost</label><input id="i_cost" type="number"></div>
-      <div class="form-group"><label>Stock</label><input id="i_stock" type="number"></div>
+      <div class="form-group"><label>Cost (buying)</label><input id="i_cost" type="number" step="0.01"></div>
+      <div class="form-group"><label>Price (selling)</label><input id="i_price" type="number" step="0.01"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Supplier</label>
+        <select id="i_supplier" style="width:100%;padding:11px;background:var(--black);border:1px solid #333;color:#fff;border-radius:8px">
+          <option value="">-- None --</option>
+        </select>
+      </div>
+      <div class="form-group"><label>Low stock alert</label><input id="i_low" type="number" value="5"></div>
+    </div>
+    <div class="form-group">
+      <label><input type="checkbox" id="i_hasvar" onchange="toggleVariants()" style="width:auto;margin-right:8px">Has Size/Colour Variants</label>
+    </div>
+    <div id="variantSection" style="display:none">
+      <label style="color:var(--gray);font-size:12px">Variants (size / colour / stock):</label>
+      <div id="variantRows"></div>
+      <button class="btn btn-sm btn-gold" onclick="addVariantRow()" style="margin-top:8px">+ Add Variant</button>
+    </div>
+    <div class="form-group" style="margin-top:10px">
+      <label><input type="checkbox" id="i_custom" style="width:auto;margin-right:8px">Custom Order Item</label>
     </div>
     <div class="modal-actions">
       <button class="btn btn-danger" onclick="closeModal('itemModal')">Cancel</button>
@@ -188,12 +275,76 @@
 <div class="modal" id="custModal">
   <div class="modal-content">
     <h3>Add Customer</h3>
+    <input type="hidden" id="custId">
     <div class="form-group"><label>Name</label><input id="c_name"></div>
     <div class="form-group"><label>Phone</label><input id="c_phone"></div>
     <div class="form-group"><label>Address</label><input id="c_addr"></div>
+    <div class="form-group"><label>Email</label><input id="c_email"></div>
     <div class="modal-actions">
       <button class="btn btn-danger" onclick="closeModal('custModal')">Cancel</button>
       <button class="btn" onclick="saveCustomer()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- SUPPLIER MODAL -->
+<div class="modal" id="supModal">
+  <div class="modal-content">
+    <h3>Add Supplier</h3>
+    <input type="hidden" id="supId">
+    <div class="form-group"><label>Name</label><input id="s_name"></div>
+    <div class="form-group"><label>Company</label><input id="s_company"></div>
+    <div class="form-group"><label>Phone</label><input id="s_phone"></div>
+    <div class="form-group"><label>Address</label><input id="s_addr"></div>
+    <div class="modal-actions">
+      <button class="btn btn-danger" onclick="closeModal('supModal')">Cancel</button>
+      <button class="btn" onclick="saveSupplier()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- PURCHASE MODAL -->
+<div class="modal" id="purchaseModal">
+  <div class="modal-content" style="max-width:700px">
+    <h3>New Purchase (Stock In)</h3>
+    <div class="form-group"><label>Supplier</label>
+      <select id="p_supplier" style="width:100%;padding:11px;background:var(--black);border:1px solid #333;color:#fff;border-radius:8px"></select>
+    </div>
+    <div class="form-group"><label>Add Item</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <select id="p_item" style="flex:2;min-width:180px;padding:11px;background:var(--black);border:1px solid #333;color:#fff;border-radius:8px"></select>
+        <input id="p_cost" type="number" placeholder="Cost" style="width:100px;padding:11px;background:var(--black);border:1px solid #333;color:#fff;border-radius:8px">
+        <input id="p_qty" type="number" value="1" placeholder="Qty" style="width:80px;padding:11px;background:var(--black);border:1px solid #333;color:#fff;border-radius:8px">
+        <button class="btn btn-gold" onclick="addPurchaseItem()">+ Add</button>
+      </div>
+    </div>
+    <div style="overflow-x:auto;margin-top:10px"><table><thead><tr><th>Item</th><th>Qty</th><th>Cost</th><th>Total</th><th></th></tr></thead><tbody id="purItems"></tbody></table></div>
+    <div class="form-row" style="margin-top:15px">
+      <div class="form-group"><label>Paid Amount</label><input id="p_paid" type="number" value="0"></div>
+      <div class="form-group"><label>Payment Method</label>
+        <select id="p_pmethod"><option>cash</option><option>bank transfer</option><option>card</option></select>
+      </div>
+    </div>
+    <div class="form-group"><label>Supplier Invoice Ref</label><input id="p_ref"></div>
+    <div class="modal-actions">
+      <button class="btn btn-danger" onclick="closeModal('purchaseModal')">Cancel</button>
+      <button class="btn" onclick="savePurchase()">Save Purchase</button>
+    </div>
+  </div>
+</div>
+
+<!-- JOURNAL MODAL -->
+<div class="modal" id="journalModal">
+  <div class="modal-content">
+    <h3>Manual Journal Entry</h3>
+    <div class="form-group"><label>Description</label><input id="j_desc"></div>
+    <div class="form-group"><label>Lines (Account | Debit | Credit)</label>
+      <div id="journalRows"></div>
+      <button class="btn btn-sm btn-gold" onclick="addJournalRow()" style="margin-top:8px">+ Add Line</button>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-danger" onclick="closeModal('journalModal')">Cancel</button>
+      <button class="btn" onclick="saveJournal()">Save Entry</button>
     </div>
   </div>
 </div>
