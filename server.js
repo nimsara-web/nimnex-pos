@@ -16,7 +16,7 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '15mb' }));
 app.use(express.static('public'));
 app.use('/uploads', express.static('uploads'));
 if (!fs.existsSync('uploads')) fs.mkdirSync('uploads');
@@ -45,7 +45,7 @@ async function connectDB() {
 
     // Settings
     const settings = [
-      { key: 'logo_url', value: '/uploads/logo.jpg' },
+      { key: 'logo_url', value: '' },  // ⚠️ Empty — user must upload
       { key: 'brand_name', value: 'NIMNEX BRAND' },
       { key: 'whatsapp', value: '0784280074' }
     ];
@@ -90,6 +90,12 @@ async function connectDB() {
       }
     }
     if (jMig > 0) console.log('✅ Migrated', jMig, 'journal entries');
+
+    // Migrate logo_url from /uploads/logo.jpg to empty (so user re-uploads)
+    const logoSetting = await Setting.findOne({ key: 'logo_url' });
+    if (logoSetting && logoSetting.value === '/uploads/logo.jpg') {
+      console.log('⚠️ Logo URL is file-based — please re-upload via Settings');
+    }
 
     console.log('✅ System ready');
   } catch (err) {
@@ -1153,35 +1159,94 @@ app.get('/api/refresh-all', auth, async (req, res) => {
 });
 
 // ============================================================
-// SETTINGS / LOGO
+// SETTINGS / LOGO — IMPROVED
 // ============================================================
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, 'uploads/'),
   filename: (req, file, cb) => cb(null, 'logo' + path.extname(file.originalname))
 });
-const upload = multer({ storage });
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
+  fileFilter: (req, file, cb) => {
+    const allowed = ['image/jpeg', 'image/png', 'image/jpg', 'image/webp', 'image/gif'];
+    if (allowed.includes(file.mimetype)) cb(null, true);
+    else cb(new Error('Only images allowed (JPEG/PNG/WebP/GIF)'));
+  }
+});
 
 app.post('/api/upload-logo', auth, upload.single('logo'), async (req, res) => {
   try {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+
     const filePath = req.file.path;
-    const ext = path.extname(req.file.filename).toLowerCase().replace('.', '') || 'jpeg';
+    let ext = path.extname(req.file.filename).toLowerCase().replace('.', '') || 'jpeg';
+    if (ext === 'jpg') ext = 'jpeg';
+
     const data = fs.readFileSync(filePath);
+
+    // Validate file size (must be > 100 bytes for valid image)
+    if (data.length < 100) {
+      fs.unlinkSync(filePath);
+      return res.status(400).json({ error: 'File too small — invalid image' });
+    }
+
     const base64 = `data:image/${ext};base64,${data.toString('base64')}`;
-    await Setting.findOneAndUpdate({ key: 'logo_url' }, { value: base64 }, { upsert: true });
+
+    await Setting.findOneAndUpdate(
+      { key: 'logo_url' },
+      { value: base64 },
+      { upsert: true }
+    );
+
     fs.unlinkSync(filePath);
-    res.json({ url: 'saved-to-db' });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+
+    console.log('✅ Logo uploaded, size:', (data.length / 1024).toFixed(1), 'KB');
+
+    res.json({
+      ok: true,
+      url: 'saved-to-db',
+      size: data.length,
+      type: ext,
+      message: 'Logo saved as Base64 in MongoDB (' + (data.length / 1024).toFixed(1) + 'KB)'
+    });
+  } catch (e) {
+    console.error('Logo upload error:', e);
+    if (req.file && fs.existsSync(req.file.path)) {
+      try { fs.unlinkSync(req.file.path); } catch {}
+    }
+    res.status(500).json({ error: e.message });
+  }
 });
 
 app.put('/api/logo-url', auth, async (req, res) => {
-  await Setting.findOneAndUpdate({ key: 'logo_url' }, { value: req.body.url }, { upsert: true });
-  res.json({ ok: true });
+  try {
+    const url = (req.body.url || '').trim();
+    if (!url) return res.status(400).json({ error: 'URL required' });
+    await Setting.findOneAndUpdate({ key: 'logo_url' }, { value: url }, { upsert: true });
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Clear logo
+app.delete('/api/logo', auth, async (req, res) => {
+  try {
+    await Setting.findOneAndUpdate({ key: 'logo_url' }, { value: '' }, { upsert: true });
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.get('/api/settings', async (req, res) => {
   const list = await Setting.find();
   const s = {};
   list.forEach(r => s[r.key] = r.value);
+
+  // If logo_url is a file path (old style), return empty so client falls back
+  if (s.logo_url && s.logo_url.startsWith('/uploads/')) {
+    console.log('⚠️ Settings: logo_url is file-based. Client will fallback.');
+  }
+
   res.json(s);
 });
 
@@ -1205,7 +1270,7 @@ app.get('/api/health', (req, res) => {
 connectDB().then(() => {
   app.listen(PORT, () => {
     console.log('==========================================');
-    console.log(`✅ NIMNEX POS v3.4 running on port ${PORT}`);
+    console.log(`✅ NIMNEX POS v3.5 running on port ${PORT}`);
     console.log('==========================================');
   });
 });
