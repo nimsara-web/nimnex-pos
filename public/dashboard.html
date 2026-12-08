@@ -10,9 +10,10 @@
 <div class="app">
   <aside class="sidebar" id="sidebar">
     <div class="brand">
-      <img id="logo" src="/uploads/logo.jpg" style="max-width:80px;border-radius:8px;margin-bottom:10px" onerror="this.style.display='none'">
+      <img id="logo" src="" style="max-width:80px;border-radius:8px;margin-bottom:10px;display:none" onerror="this.style.display='none'">
+      <div id="logoPlaceholder" style="width:80px;height:80px;margin:0 auto 10px;background:var(--white);border:2px solid var(--gold);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:32px;color:var(--black);font-weight:900">N<span style="color:var(--red)">X</span></div>
       <h2>NIMNEX <span>BRAND</span></h2>
-      <p>POS SYSTEM v3.4</p>
+      <p>POS SYSTEM v3.5</p>
     </div>
     <nav class="nav">
       <a href="#" class="active" onclick="showPage('dash',this);return false"><span class="ico">📊</span> Dashboard</a>
@@ -271,12 +272,35 @@
     <!-- SETTINGS -->
     <div id="page-settings" style="display:none">
       <div class="panel">
-        <h3>Brand Settings</h3>
-        <div class="form-group"><label>Upload Logo</label>
-          <input type="file" id="logoFile" accept="image/*">
-          <button class="btn btn-gold" onclick="uploadLogo()" style="margin-top:8px">Upload</button>
-          <p id="logoUrlText" style="font-size:12px;color:var(--gray);margin-top:8px"></p>
+        <h3>🖼️ Logo Settings</h3>
+        <div style="display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap;margin-bottom:20px">
+          <div style="text-align:center">
+            <div style="width:120px;height:120px;background:#fff;border:2px solid var(--gold);border-radius:12px;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:8px">
+              <img id="logoPreview" src="" style="max-width:100%;max-height:100%;object-fit:contain;display:none">
+              <div id="logoPreviewFallback" style="font-size:42px;color:#0a0a0a;font-weight:900">N<span style="color:#e63946">X</span></div>
+            </div>
+            <p style="font-size:11px;color:var(--gray);margin-top:6px">Preview</p>
+          </div>
+          <div style="flex:1;min-width:250px">
+            <div class="form-group">
+              <label>Upload Logo (JPG / PNG / WebP)</label>
+              <input type="file" id="logoFile" accept="image/jpeg,image/png,image/webp,image/gif">
+              <button class="btn btn-gold" onclick="uploadLogo()" style="margin-top:8px">📤 Upload Logo</button>
+            </div>
+            <div class="form-group">
+              <label>Or paste external logo URL</label>
+              <div class="input-group">
+                <input id="logoUrlInput" placeholder="https://example.com/logo.jpg">
+                <button class="btn" onclick="setLogoUrl()">Set URL</button>
+              </div>
+            </div>
+            <button class="btn btn-danger btn-sm" onclick="clearLogo()" style="margin-top:5px">🗑️ Remove Logo</button>
+            <p id="logoUrlText" style="font-size:11px;color:var(--gray);margin-top:10px;word-break:break-all"></p>
+          </div>
         </div>
+      </div>
+      <div class="panel">
+        <h3>Brand Settings</h3>
         <div class="form-row">
           <div class="form-group"><label>Brand Name</label><input id="st_brand"></div>
           <div class="form-group"><label>WhatsApp</label><input id="st_wa"></div>
