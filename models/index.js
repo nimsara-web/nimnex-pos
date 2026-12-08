@@ -102,7 +102,7 @@ const purchaseSchema = new mongoose.Schema({
   date: { type: Date, default: Date.now }
 }, { timestamps: true });
 
-// ============ INVOICE (WITH RECIPIENT + PICKUP) ============
+// ============ INVOICE ============
 const invoiceItemSchema = new mongoose.Schema({
   item_id: mongoose.Schema.Types.ObjectId, item_name: String,
   variantId: mongoose.Schema.Types.ObjectId,
@@ -113,37 +113,21 @@ const invoiceItemSchema = new mongoose.Schema({
 const invoiceSchema = new mongoose.Schema({
   invoice_no: { type: String, unique: true, required: true },
   customer_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer' },
-  customer_name: String,
-  customer_phone: String,
-  customer_address: String,
+  customer_name: String, customer_phone: String, customer_address: String,
   items: [invoiceItemSchema],
-  subtotal: { type: Number, default: 0 },
-  discount: { type: Number, default: 0 },
-  delivery_fee: { type: Number, default: 0 },
-  delivery_area: String,
-  total: { type: Number, default: 0 },
-  paid: { type: Number, default: 0 },
+  subtotal: { type: Number, default: 0 }, discount: { type: Number, default: 0 },
+  delivery_fee: { type: Number, default: 0 }, delivery_area: String,
+  total: { type: Number, default: 0 }, paid: { type: Number, default: 0 },
   balance: { type: Number, default: 0 },
-  totalCost: { type: Number, default: 0 },
-  profit: { type: Number, default: 0 },
+  totalCost: { type: Number, default: 0 }, profit: { type: Number, default: 0 },
   payment_method: { type: String, default: 'cash' },
   payment_type: { type: String, default: 'pay_now' },
   status: { type: String, default: 'pending' },
   needsDelivery: { type: Boolean, default: false },
   delivery_status: { type: String, default: null },
-  delivery_address: String,
-  delivery_date: Date,
-
-  // ⭐ RECIPIENT DETAILS (delivery කරද්දී ගන්නා කෙනාගේ විස්තර)
-  recipient_name: String,
-  recipient_phone: String,
-  recipient_address: String,
-  recipient_notes: String,
-
-  // ⭐ PICKUP DETAILS (customer pickup location)
-  pickup_location: String,  // Store name/address for pickup
-  pickup_notes: String,     // "Customer will come at 5pm" etc
-
+  delivery_address: String, delivery_date: Date,
+  recipient_name: String, recipient_phone: String, recipient_address: String, recipient_notes: String,
+  pickup_location: String, pickup_notes: String,
   notes: String
 }, { timestamps: true });
 
