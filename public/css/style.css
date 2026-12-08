@@ -1,0 +1,98 @@
+*{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',Arial,sans-serif}
+:root{
+  --black:#0a0a0a;
+  --dark:#151515;
+  --dark2:#1f1f1f;
+  --red:#e63946;
+  --gold:#d4af37;
+  --gold2:#f5d76e;
+  --white:#fff;
+  --gray:#888;
+}
+body{background:var(--black);color:var(--white);min-height:100vh}
+
+/* LOGIN */
+.login-body{display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(circle at top,#1a1a1a,#000)}
+.login-box{background:var(--dark);border:1px solid var(--gold);border-radius:16px;padding:40px 30px;max-width:400px;width:100%;text-align:center;box-shadow:0 10px 40px rgba(212,175,55,0.15)}
+.login-box img{max-width:120px;margin-bottom:20px;border-radius:10px}
+.login-box h1{font-size:28px;letter-spacing:3px;color:var(--white);margin-bottom:5px}
+.login-box h1 span{color:var(--red)}
+.tagline{color:var(--gold);font-size:13px;letter-spacing:2px;margin-bottom:30px}
+.login-box input{width:100%;padding:14px;margin-bottom:14px;background:var(--black);border:1px solid #333;color:var(--white);border-radius:8px;font-size:15px}
+.login-box input:focus{outline:none;border-color:var(--gold)}
+.login-box button{width:100%;padding:15px;background:linear-gradient(135deg,var(--red),#b91c2c);color:var(--white);border:none;border-radius:8px;font-size:16px;font-weight:bold;cursor:pointer;letter-spacing:1px}
+.login-box button:hover{background:linear-gradient(135deg,#ff4a5a,var(--red))}
+.err{color:var(--red);margin-top:10px;font-size:14px}
+.social{margin-top:30px;padding-top:20px;border-top:1px solid #333;font-size:12px;color:var(--gray);line-height:1.8}
+.social p:nth-child(1){color:var(--gold)}
+
+/* DASHBOARD */
+.app{display:flex;min-height:100vh}
+.sidebar{width:220px;background:var(--dark);border-right:1px solid var(--gold);padding:20px 0;position:fixed;height:100vh;overflow-y:auto}
+.sidebar .brand{padding:0 20px 20px;border-bottom:1px solid #333;text-align:center}
+.sidebar .brand h2{font-size:18px;letter-spacing:2px}
+.sidebar .brand h2 span{color:var(--red)}
+.sidebar .brand p{font-size:10px;color:var(--gold);letter-spacing:1px;margin-top:3px}
+.sidebar .nav{padding:20px 0}
+.sidebar .nav a{display:block;padding:14px 20px;color:var(--gray);text-decoration:none;font-size:14px;border-left:3px solid transparent;transition:.2s}
+.sidebar .nav a:hover,.sidebar .nav a.active{background:var(--dark2);color:var(--white);border-left-color:var(--red)}
+.sidebar .nav a .ico{margin-right:10px}
+
+.main{flex:1;margin-left:220px;padding:25px}
+.topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:25px;flex-wrap:wrap;gap:10px}
+.topbar h1{font-size:22px;letter-spacing:1px}
+.topbar h1 span{color:var(--gold)}
+.topbar .user{display:flex;gap:10px;align-items:center}
+.btn{padding:10px 18px;background:var(--red);color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:14px;font-weight:600;transition:.2s}
+.btn:hover{background:#ff4a5a}
+.btn-gold{background:var(--gold);color:var(--black)}
+.btn-gold:hover{background:var(--gold2)}
+.btn-outline{background:transparent;border:1px solid var(--gold);color:var(--gold)}
+.btn-sm{padding:6px 12px;font-size:12px}
+.btn-danger{background:#444}
+.btn-danger:hover{background:var(--red)}
+
+/* CARDS */
+.stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:15px;margin-bottom:25px}
+.stat-card{background:var(--dark);border:1px solid #2a2a2a;border-radius:12px;padding:20px;position:relative;overflow:hidden}
+.stat-card::before{content:'';position:absolute;top:0;left:0;width:4px;height:100%;background:var(--gold)}
+.stat-card.red::before{background:var(--red)}
+.stat-card h4{font-size:12px;color:var(--gray);text-transform:uppercase;letter-spacing:1px;margin-bottom:10px}
+.stat-card .val{font-size:24px;font-weight:bold;color:var(--white)}
+.stat-card .val.gold{color:var(--gold)}
+.stat-card .val.red{color:var(--red)}
+
+/* TABLE */
+.panel{background:var(--dark);border-radius:12px;padding:20px;border:1px solid #2a2a2a;margin-bottom:20px}
+.panel h3{margin-bottom:15px;color:var(--gold);letter-spacing:1px;font-size:16px}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;padding:12px;font-size:12px;color:var(--gold);text-transform:uppercase;letter-spacing:1px;border-bottom:1px solid #333}
+td{padding:12px;font-size:14px;border-bottom:1px solid #222;color:#ddd}
+tr:hover td{background:var(--dark2)}
+.badge{padding:4px 10px;border-radius:20px;font-size:11px;font-weight:600;text-transform:uppercase}
+.badge-paid{background:rgba(46,204,113,0.15);color:#2ecc71}
+.badge-pending{background:rgba(230,57,70,0.15);color:var(--red)}
+.badge-delivered{background:rgba(212,175,55,0.15);color:var(--gold)}
+
+/* MODAL */
+.modal{display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.85);z-index:1000;padding:20px;overflow-y:auto}
+.modal.show{display:flex;align-items:flex-start;justify-content:center;padding-top:40px}
+.modal-content{background:var(--dark);border:1px solid var(--gold);border-radius:14px;padding:25px;max-width:600px;width:100%}
+.modal-content h3{color:var(--gold);margin-bottom:20px;letter-spacing:1px}
+.form-group{margin-bottom:14px}
+.form-group label{display:block;font-size:12px;color:var(--gray);margin-bottom:6px;text-transform:uppercase;letter-spacing:1px}
+.form-group input,.form-group select,.form-group textarea{width:100%;padding:11px;background:var(--black);border:1px solid #333;color:var(--white);border-radius:8px;font-size:14px}
+.form-group input:focus,.form-group select:focus,.form-group textarea:focus{outline:none;border-color:var(--gold)}
+.form-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.modal-actions{display:flex;gap:10px;margin-top:20px;justify-content:flex-end}
+
+/* MOBILE */
+.menu-toggle{display:none;background:var(--dark2);color:var(--gold);border:none;padding:10px 14px;border-radius:8px;font-size:20px;cursor:pointer}
+@media(max-width:768px){
+  .sidebar{transform:translateX(-100%);transition:.3s;z-index:999}
+  .sidebar.open{transform:translateX(0)}
+  .main{margin-left:0;padding:15px}
+  .menu-toggle{display:block}
+  .form-row{grid-template-columns:1fr}
+  .stat-card .val{font-size:18px}
+}
