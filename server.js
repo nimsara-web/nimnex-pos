@@ -60,7 +60,6 @@ async function connectDB() {
       );
     }
 
-    // Migration — old invoices
     await Invoice.updateMany(
       { needsDelivery: { $exists: false } },
       { $set: { needsDelivery: false, delivery_status: null, delivery_fee: 0 } }
@@ -306,17 +305,43 @@ app.delete('/api/suppliers/:id', auth, async (req, res) => {
 app.get('/api/areas', auth, async (req, res) => {
   res.json(await Area.find().sort({ name: 1 }));
 });
+
 app.post('/api/areas', auth, async (req, res) => {
-  try { res.json({ id: (await Area.create(req.body))._id }); }
-  catch (e) {
-    if (e.code === 11000) return res.status(400).json({ error: 'Area exists' });
+  try {
+    const area = await Area.create(req.body);
+    res.json({ id: area._id, area });
+  } catch (e) {
+    if (e.code === 11000) return res.status(400).json({ error: 'Area already exists' });
     res.status(400).json({ error: e.message });
   }
 });
+
 app.put('/api/areas/:id', auth, async (req, res) => {
-  await Area.findByIdAndUpdate(req.params.id, req.body);
-  res.json({ ok: true });
+  try {
+    const area = await Area.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    if (!area) return res.status(404).json({ error: 'Area not found' });
+    res.json({ ok: true, area });
+  } catch (e) {
+    if (e.code === 11000) return res.status(400).json({ error: 'Area name exists' });
+    res.status(400).json({ error: e.message });
+  }
 });
+
+app.patch('/api/areas/:id', auth, async (req, res) => {
+  try {
+    const updates = {};
+    if (req.body.deliveryFee !== undefined) updates.deliveryFee = Number(req.body.deliveryFee) || 0;
+    if (req.body.active !== undefined) updates.active = req.body.active === true;
+    if (req.body.name !== undefined) updates.name = req.body.name;
+
+    if (!Object.keys(updates).length) return res.status(400).json({ error: 'No fields' });
+
+    const area = await Area.findByIdAndUpdate(req.params.id, updates, { new: true });
+    if (!area) return res.status(404).json({ error: 'Not found' });
+    res.json({ ok: true, area });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
 app.delete('/api/areas/:id', auth, async (req, res) => {
   await Area.findByIdAndDelete(req.params.id);
   res.json({ ok: true });
@@ -460,7 +485,7 @@ app.delete('/api/purchases/:id', auth, async (req, res) => {
 });
 
 // ============================================================
-// INVOICES (with recipient + pickup)
+// INVOICES
 // ============================================================
 app.get('/api/invoices', auth, async (req, res) => {
   res.json(await Invoice.find().sort({ createdAt: -1 }).limit(500));
@@ -669,6 +694,60 @@ app.put('/api/invoices/:id/delivery', auth, async (req, res) => {
     });
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.put('/api/invoices/:id/delivery-full', auth, async (req, res) => {
+  try {
+    const inv = await Invoice.findById(req.params.id);
+    if (!inv) return res.status(404).json({ error: 'Not found' });
+    if (!inv.needsDelivery) return res.status(400).json({ error: 'No delivery' });
+
+    const {
+      delivery_status, delivery_area, delivery_fee, delivery_address,
+      recipient_name, recipient_phone, recipient_address, recipient_notes
+    } = req.body;
+
+    if (delivery_status !== undefined) inv.delivery_status = delivery_status;
+    if (delivery_area !== undefined) inv.delivery_area = delivery_area;
+    if (delivery_address !== undefined) inv.delivery_address = delivery_address;
+    if (recipient_name !== undefined) inv.recipient_name = recipient_name;
+    if (recipient_phone !== undefined) inv.recipient_phone = recipient_phone;
+    if (recipient_address !== undefined) inv.recipient_address = recipient_address;
+    if (recipient_notes !== undefined) inv.recipient_notes = recipient_notes;
+
+    if (delivery_fee !== undefined) {
+      const oldFee = inv.delivery_fee || 0;
+      const newFee = Number(delivery_fee) || 0;
+      const diff = newFee - oldFee;
+
+      inv.delivery_fee = newFee;
+      inv.total = (inv.total || 0) + diff;
+      inv.balance = (inv.balance || 0) + diff;
+      inv.profit = (inv.profit || 0) - diff;
+      inv.status = inv.balance <= 0 ? 'paid' : 'pending';
+
+      await Journal.deleteMany({ ref: inv._id.toString() });
+      const totalCost = inv.totalCost || 0;
+      await postJournal({
+        ref: inv._id.toString(), refType: 'invoice',
+        description: 'Sale (delivery updated) ' + inv.invoice_no,
+        lines: [
+          { account: 'Cash', accountType: 'cash', debit: inv.paid || 0, credit: 0 },
+          { account: 'Receivable', accountType: 'receivable', debit: inv.total - (inv.paid || 0), credit: 0 },
+          { account: 'Sales', accountType: 'sales', debit: 0, credit: inv.total },
+          { account: 'COGS', accountType: 'cogs', debit: totalCost, credit: 0 },
+          { account: 'Inventory', accountType: 'inventory', debit: 0, credit: totalCost }
+        ],
+        createdBy: req.user.username
+      });
+    }
+
+    await inv.save();
+    res.json({ ok: true, invoice: inv });
+  } catch (e) {
+    console.error('Delivery update:', e);
+    res.status(400).json({ error: e.message });
+  }
 });
 
 app.put('/api/invoices/:id/payment', auth, async (req, res) => {
@@ -1041,7 +1120,7 @@ app.get('/api/reports/stock', auth, async (req, res) => {
 app.get('/api/backup/export', auth, async (req, res) => {
   const data = {
     exported_at: new Date().toISOString(),
-    version: '4.1',
+    version: '4.3',
     data: {
       items: await Item.find().lean(),
       customers: await Customer.find().lean(),
@@ -1083,9 +1162,7 @@ app.post('/api/backup/restore', auth, async (req, res) => {
       try {
         await Model.insertMany(data[key], { ordered: false });
         counts[key] = data[key].length;
-      } catch (e) {
-        counts[key] = 'partial';
-      }
+      } catch (e) { counts[key] = 'partial'; }
     }
     res.json({ ok: true, counts });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -1231,7 +1308,7 @@ app.get('/api/health', (req, res) => {
 connectDB().then(() => {
   app.listen(PORT, () => {
     console.log('==========================================');
-    console.log(`✅ NIMNEX POS v4.1 running on port ${PORT}`);
+    console.log(`✅ NIMNEX POS v4.3 running on port ${PORT}`);
     console.log('==========================================');
   });
 });
