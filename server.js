@@ -9,7 +9,7 @@ const fs = require('fs');
 const cors = require('cors');
 
 const {
-  User, Item, Customer, Invoice, Expense, Setting, Counter
+  User, Item, Customer, Supplier, Purchase, Invoice, Journal, Expense, Setting, Counter
 } = require('./models');
 
 const app = express();
@@ -19,245 +19,164 @@ app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.static('public'));
 app.use('/uploads', express.static('uploads'));
-
 if (!fs.existsSync('uploads')) fs.mkdirSync('uploads');
 
 // ============================================================
-// ============ DB CONNECT (with diagnostics) ============
+// DB CONNECT
 // ============================================================
 async function connectDB() {
   try {
     await mongoose.connect(process.env.MONGODB_URI);
-    console.log('✅ MongoDB connected');
-    console.log('   Database:', mongoose.connection.name);
-    console.log('   Host:', mongoose.connection.host);
+    console.log('✅ MongoDB connected:', mongoose.connection.name);
 
-    // ---------- ADMIN USER CHECK ----------
     const adminUsername = process.env.ADMIN_USER || 'admin';
     const adminPassword = process.env.ADMIN_PASS || 'nimnex123';
-
-    console.log('\n🔍 === ADMIN USER CHECK ===');
-    console.log('   Expected username:', adminUsername);
-    console.log('   Expected password:', adminPassword);
-
-    const userCount = await User.countDocuments();
-    console.log('   Total users in DB:', userCount);
-
     const exists = await User.findOne({ username: adminUsername });
 
     if (!exists) {
-      console.log('   ⚠️ No admin found — creating...');
       const hash = await bcrypt.hash(adminPassword, 10);
-      const newUser = await User.create({
-        username: adminUsername,
-        password: hash,
-        role: 'admin'
-      });
-      console.log('   ✅ Default admin created:', newUser.username);
+      await User.create({ username: adminUsername, password: hash, role: 'admin' });
+      console.log('✅ Default admin created:', adminUsername);
     } else {
-      console.log('   ✅ Admin exists:', exists.username);
-      console.log('   Password hash:', exists.password.substring(0, 25) + '...');
-
-      // Test if env password matches DB hash
-      const testOk = await bcrypt.compare(adminPassword, exists.password);
-      console.log('   Test login with ADMIN_PASS:', testOk ? '✅ MATCH' : '❌ NO MATCH');
-
-      if (!testOk) {
-        console.log('   ⚠️ ADMIN_PASS env var does NOT match DB password!');
-        console.log('   ⚠️ Use /api/emergency-reset to fix, OR change ADMIN_PASS env var');
-      }
+      const ok = await bcrypt.compare(adminPassword, exists.password);
+      console.log('   Admin password match with env:', ok ? '✅ YES' : '❌ NO');
+      if (!ok) console.log('   ⚠️ Use /api/emergency-reset if login fails');
     }
-    console.log('🔍 === END ADMIN CHECK ===\n');
 
-    // ---------- SETTINGS ----------
     const settings = [
       { key: 'logo_url', value: '/uploads/logo.jpg' },
       { key: 'brand_name', value: 'NIMNEX BRAND' },
-      { key: 'whatsapp', value: '0784280074' },
-      { key: 'logo_external_url', value: '' }
+      { key: 'whatsapp', value: '0784280074' }
     ];
     for (const s of settings) {
       await Setting.updateOne({ key: s.key }, { $setOnInsert: s }, { upsert: true });
     }
-    console.log('✅ Settings ready\n');
-
   } catch (err) {
-    console.error('❌ MongoDB connection failed:', err);
+    console.error('❌ MongoDB failed:', err);
     process.exit(1);
   }
 }
 
-// ============ AUTH MIDDLEWARE ============
+// ============================================================
+// HELPERS
+// ============================================================
 function auth(req, res, next) {
   const token = req.headers['authorization']?.split(' ')[1];
   if (!token) return res.status(401).json({ error: 'No token' });
   try {
     req.user = jwt.verify(token, process.env.JWT_SECRET);
     next();
-  } catch {
-    res.status(401).json({ error: 'Invalid token' });
-  }
+  } catch { res.status(401).json({ error: 'Invalid token' }); }
 }
 
-// ============ HELPER: Invoice Number ============
-async function getNextInvoiceNo() {
-  const counter = await Counter.findByIdAndUpdate(
-    'invoice',
-    { $inc: { seq: 1 } },
-    { new: true, upsert: true }
-  );
-  return 'NIM-' + String(counter.seq).padStart(6, '0');
+async function nextNo(key, prefix) {
+  const c = await Counter.findByIdAndUpdate(key, { $inc: { seq: 1 } }, { new: true, upsert: true });
+  return prefix + String(c.seq).padStart(6, '0');
+}
+
+// Create a journal entry
+async function postJournal({ date, ref, refType, description, lines, createdBy }) {
+  const totalDebit = lines.reduce((s, l) => s + (l.debit || 0), 0);
+  const totalCredit = lines.reduce((s, l) => s + (l.credit || 0), 0);
+  if (Math.abs(totalDebit - totalCredit) > 0.01) {
+    console.warn('⚠️ Journal not balanced:', totalDebit, 'vs', totalCredit);
+  }
+  return Journal.create({ date, ref, refType, description, lines, createdBy });
 }
 
 // ============================================================
-// ============ LOGIN (with detailed logging) ============
+// AUTH
 // ============================================================
 app.post('/api/login', async (req, res) => {
   try {
     const { username, password } = req.body;
-
-    console.log('\n🔐 === LOGIN ATTEMPT ===');
-    console.log('   Username received:', JSON.stringify(username));
-    console.log('   Password received:', password ? '(hidden, length ' + password.length + ')' : 'MISSING');
-
-    if (!username || !password) {
-      console.log('   ❌ Missing username or password');
-      return res.status(400).json({ error: 'Username and password required' });
-    }
+    console.log('🔐 Login:', username);
+    if (!username || !password) return res.status(400).json({ error: 'Missing fields' });
 
     const user = await User.findOne({ username: String(username).trim() });
-    console.log('   User found in DB:', user ? 'YES' : 'NO');
-
     if (!user) {
-      console.log('   ❌ No user with username:', username);
-      const all = await User.find().select('username');
-      console.log('   Available usernames:', all.map(u => u.username));
+      console.log('   ❌ User not found');
       return res.status(401).json({ error: 'Invalid username or password' });
     }
-
     const ok = await bcrypt.compare(password, user.password);
-    console.log('   Password match:', ok ? '✅ YES' : '❌ NO');
+    console.log('   Password match:', ok ? '✅' : '❌');
+    if (!ok) return res.status(401).json({ error: 'Invalid username or password' });
 
-    if (!ok) {
-      console.log('   ❌ Wrong password for:', username);
-      return res.status(401).json({ error: 'Invalid username or password' });
-    }
-
-    const token = jwt.sign(
-      { id: user._id, username: user.username },
-      process.env.JWT_SECRET,
-      { expiresIn: '7d' }
-    );
-
-    console.log('   ✅ LOGIN SUCCESS:', username);
-    console.log('🔐 === END LOGIN ===\n');
-
-    res.json({ token, username: user.username });
-
-  } catch (e) {
-    console.error('   ❌ Login error:', e);
-    res.status(500).json({ error: e.message });
-  }
+    const token = jwt.sign({ id: user._id, username: user.username, role: user.role },
+      process.env.JWT_SECRET, { expiresIn: '7d' });
+    res.json({ token, username: user.username, role: user.role });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ============================================================
-// ============ EMERGENCY PASSWORD RESET ============
-// ⚠️ TEMPORARY — remove after first successful login!
-// ============================================================
 app.post('/api/emergency-reset', async (req, res) => {
   try {
     const { secret, newPassword } = req.body;
-
-    if (secret !== 'nimnex-reset-2024') {
-      console.log('❌ Emergency reset: wrong secret');
-      return res.status(403).json({ error: 'Forbidden' });
-    }
-
-    if (!newPassword || newPassword.length < 4) {
-      return res.status(400).json({ error: 'Password must be at least 4 characters' });
-    }
-
-    const adminUsername = process.env.ADMIN_USER || 'admin';
+    if (secret !== 'nimnex-reset-2024') return res.status(403).json({ error: 'Forbidden' });
+    if (!newPassword || newPassword.length < 4) return res.status(400).json({ error: 'Too short' });
     const hash = await bcrypt.hash(newPassword, 10);
-
     const result = await User.findOneAndUpdate(
-      { username: adminUsername },
-      { password: hash },
-      { upsert: true, new: true }
-    );
-
-    console.log('🔐 EMERGENCY RESET — password changed for:', result.username);
-    res.json({
-      ok: true,
-      message: 'Password reset for ' + result.username,
-      hint: 'Now login with username: ' + result.username + ' and your new password'
-    });
-  } catch (e) {
-    console.error('Emergency reset error:', e);
-    res.status(500).json({ error: e.message });
-  }
+      { username: process.env.ADMIN_USER || 'admin' },
+      { password: hash }, { upsert: true, new: true });
+    console.log('🔐 Emergency reset:', result.username);
+    res.json({ ok: true, message: 'Password reset for ' + result.username });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ============================================================
-// ============ CHANGE PASSWORD (logged-in users) ============
-// ============================================================
 app.post('/api/change-password', auth, async (req, res) => {
   try {
     const { oldPassword, newPassword } = req.body;
-
-    if (!newPassword || newPassword.length < 4) {
-      return res.status(400).json({ error: 'New password must be at least 4 chars' });
-    }
-
     const user = await User.findOne({ username: req.user.username });
     if (!user) return res.status(404).json({ error: 'User not found' });
-
     const ok = await bcrypt.compare(oldPassword, user.password);
     if (!ok) return res.status(401).json({ error: 'Old password wrong' });
-
     user.password = await bcrypt.hash(newPassword, 10);
     await user.save();
-
-    console.log('🔐 Password changed for:', user.username);
     res.json({ ok: true });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ============ ITEMS ============
+// ============================================================
+// ITEMS (with variants)
+// ============================================================
 app.get('/api/items', auth, async (req, res) => {
-  try {
-    const items = await Item.find().sort({ createdAt: -1 });
-    res.json(items);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const items = await Item.find().sort({ createdAt: -1 }).populate('supplier', 'name phone');
+  res.json(items);
 });
 
 app.post('/api/items', auth, async (req, res) => {
   try {
-    const item = await Item.create(req.body);
+    const data = { ...req.body };
+    // If has variants, total stock = sum
+    if (data.hasVariants && Array.isArray(data.variants)) {
+      data.stock = data.variants.reduce((s, v) => s + (v.stock || 0), 0);
+    }
+    const item = await Item.create(data);
     res.json({ id: item._id });
   } catch (e) {
-    if (e.code === 11000) return res.status(400).json({ error: 'Code already exists' });
+    if (e.code === 11000) return res.status(400).json({ error: 'Code exists' });
     res.status(400).json({ error: e.message });
   }
 });
 
 app.put('/api/items/:id', auth, async (req, res) => {
   try {
-    await Item.findByIdAndUpdate(req.params.id, req.body);
+    const data = { ...req.body };
+    if (data.hasVariants && Array.isArray(data.variants)) {
+      data.stock = data.variants.reduce((s, v) => s + (v.stock || 0), 0);
+    }
+    await Item.findByIdAndUpdate(req.params.id, data);
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 app.delete('/api/items/:id', auth, async (req, res) => {
-  try {
-    await Item.findByIdAndDelete(req.params.id);
-    res.json({ ok: true });
-  } catch (e) { res.status(400).json({ error: e.message }); }
+  await Item.findByIdAndDelete(req.params.id);
+  res.json({ ok: true });
 });
 
-// ============ CUSTOMERS ============
+// ============================================================
+// CUSTOMERS
+// ============================================================
 app.get('/api/customers', auth, async (req, res) => {
   const list = await Customer.find().sort({ createdAt: -1 });
   res.json(list);
@@ -268,9 +187,106 @@ app.post('/api/customers', auth, async (req, res) => {
   res.json({ id: c._id });
 });
 
-// ============ INVOICES ============
+app.put('/api/customers/:id', auth, async (req, res) => {
+  await Customer.findByIdAndUpdate(req.params.id, req.body);
+  res.json({ ok: true });
+});
+
+// ============================================================
+// SUPPLIERS
+// ============================================================
+app.get('/api/suppliers', auth, async (req, res) => {
+  const list = await Supplier.find().sort({ createdAt: -1 });
+  res.json(list);
+});
+
+app.post('/api/suppliers', auth, async (req, res) => {
+  const s = await Supplier.create(req.body);
+  res.json({ id: s._id });
+});
+
+app.put('/api/suppliers/:id', auth, async (req, res) => {
+  await Supplier.findByIdAndUpdate(req.params.id, req.body);
+  res.json({ ok: true });
+});
+
+app.delete('/api/suppliers/:id', auth, async (req, res) => {
+  await Supplier.findByIdAndDelete(req.params.id);
+  res.json({ ok: true });
+});
+
+// ============================================================
+// PURCHASES (stock in from supplier)
+// ============================================================
+app.get('/api/purchases', auth, async (req, res) => {
+  const list = await Purchase.find().sort({ createdAt: -1 });
+  res.json(list);
+});
+
+app.post('/api/purchases', auth, async (req, res) => {
+  try {
+    const { supplier_id, supplier_name, items, paid, payment_method, invoice_ref, notes } = req.body;
+    if (!items || !items.length) return res.status(400).json({ error: 'No items' });
+
+    const total = items.reduce((s, i) => s + (i.qty * i.cost), 0);
+    const purchase_no = await nextNo('purchase', 'PUR-');
+
+    const purchase = await Purchase.create({
+      purchase_no, supplier_id, supplier_name,
+      items: items.map(i => ({
+        item_id: i.item_id, item_name: i.item_name,
+        variantId: i.variantId, size: i.size, color: i.color,
+        qty: i.qty, cost: i.cost, total: i.qty * i.cost
+      })),
+      subtotal: total, total, paid: paid || 0, balance: total - (paid || 0),
+      payment_method: payment_method || 'cash', invoice_ref, notes
+    });
+
+    // Increase stock
+    for (const it of items) {
+      const item = await Item.findById(it.item_id);
+      if (!item) continue;
+      if (it.variantId && item.variants?.id(it.variantId)) {
+        const v = item.variants.id(it.variantId);
+        v.stock = (v.stock || 0) + it.qty;
+        item.stock = (item.stock || 0) + it.qty;
+        await item.save();
+      } else {
+        await Item.findByIdAndUpdate(it.item_id, { $inc: { stock: it.qty } });
+      }
+    }
+
+    // Update supplier totals
+    if (supplier_id) {
+      await Supplier.findByIdAndUpdate(supplier_id, {
+        $inc: { totalPaid: paid || 0, totalOwed: (total - (paid || 0)) }
+      });
+    }
+
+    // Journal
+    await postJournal({
+      ref: purchase._id.toString(), refType: 'purchase',
+      description: 'Stock purchase ' + purchase_no,
+      lines: [
+        { account: 'Inventory', debit: total, credit: 0 },
+        { account: 'Cash/Bank', debit: 0, credit: paid || 0 },
+        { account: 'Payable - ' + (supplier_name || 'Supplier'), debit: 0, credit: total - (paid || 0) }
+      ],
+      createdBy: req.user.username
+    });
+
+    res.json({ id: purchase._id, purchase_no });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// ============================================================
+// INVOICES (with pay-now / cod / credit)
+// ============================================================
 app.get('/api/invoices', auth, async (req, res) => {
-  const list = await Invoice.find().sort({ createdAt: -1 }).limit(200);
+  const list = await Invoice.find().sort({ createdAt: -1 }).limit(500);
   res.json(list);
 });
 
@@ -285,45 +301,67 @@ app.get('/api/invoices/:id', auth, async (req, res) => {
 app.post('/api/invoices', auth, async (req, res) => {
   try {
     const {
-      customer_name, customer_phone, customer_address,
-      items, discount, paid, payment_method,
-      delivery_address, notes
+      customer_id, customer_name, customer_phone, customer_address,
+      items, discount, paid, payment_method, payment_type,
+      delivery_address, delivery_date, notes
     } = req.body;
 
     if (!items || !items.length) return res.status(400).json({ error: 'No items' });
 
     const subtotal = items.reduce((s, i) => s + (i.price * i.qty), 0);
+    const totalCost = items.reduce((s, i) => s + ((i.cost || 0) * i.qty), 0);
     const total = subtotal - (discount || 0);
     const balance = total - (paid || 0);
-    const invoice_no = await getNextInvoiceNo();
+    const profit = total - totalCost;
+    const invoice_no = await nextNo('invoice', 'NIM-');
 
     const invoice = await Invoice.create({
-      invoice_no,
-      customer_name,
-      customer_phone,
-      customer_address,
+      invoice_no, customer_id, customer_name, customer_phone, customer_address,
       items: items.map(it => ({
-        item_id: it.id,
-        item_name: it.name,
-        qty: it.qty,
-        price: it.price,
+        item_id: it.id, item_name: it.name,
+        variantId: it.variantId, size: it.size, color: it.color,
+        qty: it.qty, price: it.price, cost: it.cost || 0,
         total: it.price * it.qty
       })),
       subtotal, discount: discount || 0, total,
-      paid: paid || 0, balance,
+      paid: paid || 0, balance, totalCost, profit,
       payment_method: payment_method || 'cash',
+      payment_type: payment_type || 'pay_now',
       status: balance <= 0 ? 'paid' : 'pending',
       delivery_status: 'pending',
       delivery_address: delivery_address || customer_address,
-      notes: notes || ''
+      delivery_date, notes
     });
 
-    // update stock
+    // Decrease stock
     for (const it of items) {
-      await Item.findByIdAndUpdate(it.id, { $inc: { stock: -it.qty } });
+      const item = await Item.findById(it.id);
+      if (!item) continue;
+      if (it.variantId && item.variants?.id(it.variantId)) {
+        const v = item.variants.id(it.variantId);
+        v.stock = Math.max(0, (v.stock || 0) - it.qty);
+        item.stock = Math.max(0, (item.stock || 0) - it.qty);
+        await item.save();
+      } else {
+        await Item.findByIdAndUpdate(it.id, { $inc: { stock: -it.qty } });
+      }
     }
 
-    res.json({ id: invoice._id, invoice_no: invoice.invoice_no });
+    // Journal: Sales
+    await postJournal({
+      ref: invoice._id.toString(), refType: 'invoice',
+      description: 'Sale ' + invoice_no + ' to ' + (customer_name || 'Walk-in'),
+      lines: [
+        { account: 'Cash/Bank', debit: paid || 0, credit: 0 },
+        { account: 'Receivable', debit: total - (paid || 0), credit: 0 },
+        { account: 'Sales', debit: 0, credit: total },
+        { account: 'COGS', debit: totalCost, credit: 0 },
+        { account: 'Inventory', debit: 0, credit: totalCost }
+      ],
+      createdBy: req.user.username
+    });
+
+    res.json({ id: invoice._id, invoice_no, profit });
   } catch (e) {
     console.error(e);
     res.status(400).json({ error: e.message });
@@ -335,94 +373,164 @@ app.put('/api/invoices/:id/delivery', auth, async (req, res) => {
   res.json({ ok: true });
 });
 
+// Receive payment against an invoice
 app.put('/api/invoices/:id/payment', auth, async (req, res) => {
   try {
     const inv = await Invoice.findById(req.params.id);
     if (!inv) return res.status(404).json({ error: 'Not found' });
-    const newPaid = (inv.paid || 0) + (req.body.paid || 0);
+    const amount = Number(req.body.paid) || 0;
+    const newPaid = (inv.paid || 0) + amount;
     const balance = inv.total - newPaid;
     inv.paid = newPaid;
     inv.balance = balance;
     inv.status = balance <= 0 ? 'paid' : 'pending';
     await inv.save();
+
+    await postJournal({
+      ref: inv._id.toString(), refType: 'invoice',
+      description: 'Payment received for ' + inv.invoice_no,
+      lines: [
+        { account: 'Cash/Bank', debit: amount, credit: 0 },
+        { account: 'Receivable', debit: 0, credit: amount }
+      ],
+      createdBy: req.user.username
+    });
+
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-// ============ EXPENSES ============
+// ============================================================
+// EXPENSES
+// ============================================================
 app.get('/api/expenses', auth, async (req, res) => {
   const list = await Expense.find().sort({ createdAt: -1 });
   res.json(list);
 });
 
 app.post('/api/expenses', auth, async (req, res) => {
-  const e = await Expense.create(req.body);
-  res.json({ id: e._id });
+  try {
+    const e = await Expense.create(req.body);
+    await postJournal({
+      ref: e._id.toString(), refType: 'expense',
+      description: 'Expense: ' + e.title,
+      lines: [
+        { account: 'Expense - ' + (e.category || 'Other'), debit: e.amount, credit: 0 },
+        { account: 'Cash/Bank', debit: 0, credit: e.amount }
+      ],
+      createdBy: req.user.username
+    });
+    res.json({ id: e._id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-// ============ STATS ============
+// ============================================================
+// JOURNAL
+// ============================================================
+app.get('/api/journal', auth, async (req, res) => {
+  const list = await Journal.find().sort({ createdAt: -1 }).limit(500);
+  res.json(list);
+});
+
+app.post('/api/journal', auth, async (req, res) => {
+  try {
+    const { date, description, lines } = req.body;
+    const j = await postJournal({
+      date: date || new Date(), refType: 'manual',
+      description, lines, createdBy: req.user.username
+    });
+    res.json({ id: j._id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// ============================================================
+// STATS (with profit breakdown)
+// ============================================================
 app.get('/api/stats', auth, async (req, res) => {
   try {
     const [
-      invCount, salesAgg, balAgg, lowStock, expAgg, pendingDelivery
+      invCount, salesAgg, balAgg, lowStock,
+      cogsAgg, profitAgg, expAgg, pendingDelivery,
+      supplierCount, customerCount
     ] = await Promise.all([
       Invoice.countDocuments(),
       Invoice.aggregate([{ $group: { _id: null, t: { $sum: '$total' } } }]),
       Invoice.aggregate([{ $group: { _id: null, b: { $sum: '$balance' } } }]),
       Item.countDocuments({ stock: { $lte: 5 } }),
+      Invoice.aggregate([{ $group: { _id: null, c: { $sum: '$totalCost' } } }]),
+      Invoice.aggregate([{ $group: { _id: null, p: { $sum: '$profit' } } }]),
       Expense.aggregate([{ $group: { _id: null, e: { $sum: '$amount' } } }]),
-      Invoice.countDocuments({ delivery_status: 'pending' })
+      Invoice.countDocuments({ delivery_status: 'pending' }),
+      Supplier.countDocuments(),
+      Customer.countDocuments()
     ]);
 
     const total_sales = salesAgg[0]?.t || 0;
+    const total_cogs = cogsAgg[0]?.c || 0;
+    const gross_profit = profitAgg[0]?.p || 0;
     const total_expenses = expAgg[0]?.e || 0;
+    const net_profit = gross_profit - total_expenses;
 
     res.json({
       total_invoices: invCount,
       total_sales,
       total_balance: balAgg[0]?.b || 0,
       low_stock: lowStock,
+      total_cogs,
+      gross_profit,
       total_expenses,
+      net_profit,
       pending_delivery: pendingDelivery,
-      profit: total_sales - total_expenses
+      supplier_count: supplierCount,
+      customer_count: customerCount
     });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ============ SETTINGS / LOGO ============
+// Profit report (daily)
+app.get('/api/reports/daily-profit', auth, async (req, res) => {
+  try {
+    const days = 30;
+    const since = new Date();
+    since.setDate(since.getDate() - days);
+
+    const data = await Invoice.aggregate([
+      { $match: { createdAt: { $gte: since } } },
+      { $group: {
+        _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
+        sales: { $sum: '$total' },
+        cogs: { $sum: '$totalCost' },
+        profit: { $sum: '$profit' }
+      }},
+      { $sort: { _id: 1 } }
+    ]);
+    res.json(data);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ============================================================
+// SETTINGS / LOGO
+// ============================================================
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, 'uploads/'),
   filename: (req, file, cb) => cb(null, 'logo' + path.extname(file.originalname))
 });
 const upload = multer({ storage });
 
-// Logo upload — converts to Base64 and saves IN DB (safe on Render!)
 app.post('/api/upload-logo', auth, upload.single('logo'), async (req, res) => {
   try {
     const filePath = req.file.path;
     const ext = path.extname(req.file.filename).toLowerCase().replace('.', '') || 'jpeg';
     const data = fs.readFileSync(filePath);
     const base64 = `data:image/${ext};base64,${data.toString('base64')}`;
-
-    await Setting.findOneAndUpdate(
-      { key: 'logo_url' },
-      { value: base64 },
-      { upsert: true }
-    );
-
+    await Setting.findOneAndUpdate({ key: 'logo_url' }, { value: base64 }, { upsert: true });
     fs.unlinkSync(filePath);
-    res.json({ url: 'saved-to-db', message: 'Logo saved as Base64 in MongoDB' });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
+    res.json({ url: 'saved-to-db' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.put('/api/logo-url', auth, async (req, res) => {
-  await Setting.findOneAndUpdate(
-    { key: 'logo_url' },
-    { value: req.body.url },
-    { upsert: true }
-  );
+  await Setting.findOneAndUpdate({ key: 'logo_url' }, { value: req.body.url }, { upsert: true });
   res.json({ ok: true });
 });
 
@@ -440,32 +548,20 @@ app.put('/api/settings', auth, async (req, res) => {
   res.json({ ok: true });
 });
 
-// ============================================================
-// ============ HEALTH / DEBUG ENDPOINTS ============
-// ============================================================
 app.get('/api/health', (req, res) => {
   res.json({
-    ok: true,
-    time: new Date().toISOString(),
-    db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
-    dbName: mongoose.connection.name
+    ok: true, time: new Date().toISOString(),
+    db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected'
   });
 });
 
-// Debug: list users (REMOVE after deploy!)
-app.get('/api/debug/users', async (req, res) => {
-  const users = await User.find().select('username role createdAt');
-  res.json({ count: users.length, users });
-});
-
-// ============ START ============
+// ============================================================
+// START
+// ============================================================
 connectDB().then(() => {
   app.listen(PORT, () => {
     console.log('==========================================');
-    console.log(`✅ NIMNEX POS (MongoDB) running on port ${PORT}`);
+    console.log(`✅ NIMNEX POS v3.0 running on port ${PORT}`);
     console.log('==========================================');
-    console.log('⚠️  REMEMBER: Remove /api/emergency-reset and');
-    console.log('   /api/debug/users routes after first login!');
-    console.log('==========================================\n');
   });
 });
