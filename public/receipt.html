@@ -29,6 +29,13 @@ td{padding:1px 0;vertical-align:top;word-break:break-word}
 .payment-status-banner.partial{background:#fff3cd;color:#856404;border:1px solid #856404}
 .section-box{border:1px solid #000;padding:5px;margin:5px 0}
 .section-box h5{font-size:10px;text-transform:uppercase;margin-bottom:3px;font-weight:bold;letter-spacing:1px}
+.social-footer{padding:8px 5px 5px;text-align:center;line-height:1.7}
+.social-footer .brand-footer{font-size:12px;font-weight:bold;letter-spacing:2px;margin-bottom:6px;color:#0a0a0a}
+.social-footer .thank{font-size:10px;margin-bottom:8px;letter-spacing:1px}
+.social-footer .social-line{font-size:10px;margin:2px 0;color:#333}
+.social-footer .social-line .label{font-weight:bold;color:#0a0a0a}
+.social-footer .social-line .value{color:#444}
+.social-footer .powered{font-size:8px;color:#888;margin-top:8px;letter-spacing:1px}
 @media print{
   body{background:#fff;padding:0;display:block}
   .actions{display:none}
@@ -79,6 +86,13 @@ async function load() {
 
     const logo = settings.logo_url || '';
     const brand = settings.brand_name || 'NIMNEX BRAND';
+    const whatsapp = settings.whatsapp || '';
+    const facebook = settings.facebook || '';
+    const tiktok = settings.tiktok || '';
+    const instagram = settings.instagram || '';
+    const website = settings.website || '';
+    const footerText = settings.receipt_footer || 'Thank you! Come again.';
+
     const f = n => Number(n || 0).toFixed(2);
     const date = new Date(inv.createdAt).toLocaleString();
 
@@ -92,7 +106,6 @@ async function load() {
       ${logo ? `<img src="${logo}" class="logo" onerror="this.style.display='none'">` : ''}
       <div class="center bold lg">${brand}</div>
       ${settings.address ? `<div class="center xs">${settings.address}</div>` : ''}
-      ${settings.whatsapp ? `<div class="center xs">📱 ${settings.whatsapp}</div>` : ''}
       <div class="double"></div>
       <div class="payment-status-banner ${payClass}">${payStatus}</div>
       <div class="double"></div>
@@ -122,7 +135,7 @@ async function load() {
       <tr class="bold"><td>Balance</td><td class="text-right">Rs ${f(inv.balance)}</td></tr>
     </table>`;
 
-    // DELIVERY section
+    // DELIVERY or PICKUP
     if (inv.needsDelivery === true) {
       html += `<div class="double"></div><div class="section-box"><h5>🚚 DELIVERY TO</h5>`;
       html += `<div><b>${inv.recipient_name || inv.customer_name || '-'}</b></div>`;
@@ -132,18 +145,35 @@ async function load() {
       if (inv.recipient_notes) html += `<div class="xs">Note: ${inv.recipient_notes}</div>`;
       html += `</div>`;
     } else {
-      // PICKUP section
       html += `<div class="double"></div><div class="section-box"><h5>📍 PICKUP</h5>`;
       html += `<div>${inv.pickup_location || settings.pickup_location || 'Store pickup'}</div>`;
       if (inv.pickup_notes) html += `<div class="xs">${inv.pickup_notes}</div>`;
       html += `</div>`;
     }
 
-    html += `
-      <div class="double"></div>
-      <div class="center xs">${settings.receipt_footer || 'Thank you! Come again.'}</div>
-      <div class="center xs" style="margin-top:3px">Powered by NIMNEX POS</div>
-    `;
+    // ============ SOCIAL FOOTER ============
+    html += `<div class="double"></div><div class="social-footer">`;
+    html += `<div class="brand-footer">${brand}</div>`;
+    html += `<div class="thank">${footerText}</div>`;
+
+    if (whatsapp) {
+      html += `<div class="social-line"><span class="label">📱 WhatsApp:</span> <span class="value">${whatsapp}</span></div>`;
+    }
+    if (facebook) {
+      html += `<div class="social-line"><span class="label">📘 Facebook:</span> <span class="value">${facebook}</span></div>`;
+    }
+    if (tiktok) {
+      html += `<div class="social-line"><span class="label">🎵 TikTok:</span> <span class="value">${tiktok}</span></div>`;
+    }
+    if (instagram) {
+      html += `<div class="social-line"><span class="label">📷 Instagram:</span> <span class="value">${instagram}</span></div>`;
+    }
+    if (website) {
+      html += `<div class="social-line"><span class="label">🌐 Web:</span> <span class="value">${website}</span></div>`;
+    }
+
+    html += `<div class="powered">Powered by NIMNEX POS</div>`;
+    html += `</div>`;
 
     document.getElementById('receiptBox').innerHTML = html;
     document.title = 'Receipt ' + inv.invoice_no;
