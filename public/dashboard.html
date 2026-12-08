@@ -12,7 +12,7 @@
     <div class="brand">
       <img id="logo" src="/uploads/logo.jpg" style="max-width:80px;border-radius:8px;margin-bottom:10px" onerror="this.style.display='none'">
       <h2>NIMNEX <span>BRAND</span></h2>
-      <p>POS SYSTEM v3.1</p>
+      <p>POS SYSTEM v3.2</p>
     </div>
     <nav class="nav">
       <a href="#" class="active" onclick="showPage('dash',this);return false"><span class="ico">📊</span> Dashboard</a>
@@ -43,7 +43,7 @@
       <div class="panel"><h3>Daily Profit (Last 30 days)</h3><div id="profitChart"></div></div>
       <div class="panel">
         <h3>Recent Invoices</h3>
-        <div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Total</th><th>Profit</th><th>Balance</th><th>Status</th></tr></thead><tbody id="recentInv"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Total</th><th>Profit</th><th>Balance</th><th>Delivery</th><th>Status</th></tr></thead><tbody id="recentInv"></tbody></table></div>
       </div>
     </div>
 
@@ -61,8 +61,19 @@
           <div class="form-group"><label>Customer Name</label><input id="b_cname" placeholder="Walk-in Customer"></div>
           <div class="form-group"><label>Phone</label><input id="b_cphone"></div>
         </div>
-        <div class="form-group"><label>Address</label><input id="b_caddr"></div>
-        <div class="form-group"><label>Delivery Address</label><input id="b_daddr"></div>
+        <div class="form-group"><label>Customer Address</label><input id="b_caddr"></div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label>Delivery Required?</label>
+            <select id="b_needs_delivery" onchange="onDeliveryToggle()">
+              <option value="no">No — Pickup / Walk-in</option>
+              <option value="yes">Yes — Deliver</option>
+            </select>
+          </div>
+          <div class="form-group"><label>Delivery Address</label><input id="b_daddr" placeholder="Not required"></div>
+        </div>
+
         <div class="form-group">
           <label>Add Item</label>
           <div class="input-group">
@@ -71,10 +82,16 @@
             <input id="itemQty" type="number" value="1" min="1" style="max-width:100px">
             <button class="btn btn-gold" onclick="addItem()">+ Add</button>
           </div>
+          <label class="form-check" style="margin-top:8px">
+            <input type="checkbox" id="itemNeedsDelivery">
+            මේ item එක delivery කරන්න ඕන (per-item)
+          </label>
         </div>
+
         <div class="table-wrap" style="margin-top:15px">
-          <table><thead><tr><th>Item</th><th>Size</th><th>Color</th><th>Qty</th><th>Price</th><th>Total</th><th></th></tr></thead><tbody id="billItems"></tbody></table>
+          <table><thead><tr><th>Item</th><th>Size</th><th>Color</th><th>Qty</th><th>Price</th><th>Delivery</th><th>Total</th><th></th></tr></thead><tbody id="billItems"></tbody></table>
         </div>
+
         <div class="form-row" style="margin-top:15px">
           <div class="form-group"><label>Discount</label><input id="b_discount" type="number" value="0"></div>
           <div class="form-group"><label>Payment Type</label>
@@ -108,7 +125,7 @@
     <div id="page-invoices" style="display:none">
       <div class="panel">
         <h3>All Invoices</h3>
-        <div class="table-wrap"><table><thead><tr><th>No</th><th>Customer</th><th>Type</th><th>Total</th><th>Paid</th><th>Balance</th><th>Profit</th><th>Status</th><th>Actions</th></tr></thead><tbody id="invTable"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>No</th><th>Customer</th><th>Type</th><th>Delivery</th><th>Total</th><th>Paid</th><th>Balance</th><th>Profit</th><th>Status</th><th>Actions</th></tr></thead><tbody id="invTable"></tbody></table></div>
       </div>
     </div>
 
@@ -159,7 +176,7 @@
     <!-- DELIVERY -->
     <div id="page-delivery" style="display:none">
       <div class="panel">
-        <h3>Delivery Tracking</h3>
+        <h3>Delivery Tracking (only delivery-required invoices)</h3>
         <div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Address</th><th>Payment</th><th>Delivery</th><th>Action</th></tr></thead><tbody id="delTable"></tbody></table></div>
       </div>
     </div>
