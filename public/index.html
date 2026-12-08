@@ -11,31 +11,77 @@
     <img id="loginLogo" src="/uploads/logo.jpg" alt="NIMNEX" onerror="this.style.display='none'">
     <h1>NIMNEX <span>BRAND</span></h1>
     <p class="tagline">Business Management POS</p>
-    <input id="u" placeholder="Username" value="admin">
-    <input id="p" type="password" placeholder="Password" value="nimnex123">
-    <button onclick="login()">Login</button>
+    <input id="u" placeholder="Username" value="admin" autocomplete="username">
+    <input id="p" type="password" placeholder="Password" value="nimnex123" autocomplete="current-password">
+    <button id="loginBtn" onclick="login()">Login</button>
     <p class="err" id="err"></p>
     <div class="social">
       <p>📱 WhatsApp: 0784280074</p>
       <p>FB / TikTok / WhatsApp — NIMNEX BRAND</p>
     </div>
   </div>
+
 <script>
 async function login(){
-  const u = document.getElementById('u').value;
+  const btn = document.getElementById('loginBtn');
+  const errEl = document.getElementById('err');
+  const u = document.getElementById('u').value.trim();
   const p = document.getElementById('p').value;
-  const r = await fetch('/api/login', {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({username:u, password:p})
-  });
-  const d = await r.json();
-  if(d.token){
-    localStorage.setItem('token', d.token);
-    location.href = '/dashboard.html';
-  } else {
-    document.getElementById('err').textContent = '❌ Invalid login';
+
+  errEl.textContent = '';
+
+  if (!u || !p) {
+    errEl.textContent = '❌ Username සහ Password දාන්න';
+    return;
+  }
+
+  // Loading state
+  btn.disabled = true;
+  btn.textContent = '⏳ Logging in...';
+
+  try {
+    const r = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: u, password: p })
+    });
+
+    console.log('Login response status:', r.status);
+
+    let data;
+    try {
+      data = await r.json();
+    } catch (e) {
+      throw new Error('Server response invalid (not JSON). Status: ' + r.status);
+    }
+
+    console.log('Login response data:', data);
+
+    if (data.token) {
+      localStorage.setItem('token', data.token);
+      localStorage.setItem('username', data.username || u);
+      btn.textContent = '✅ Success! Redirecting...';
+      window.location.href = '/dashboard.html';
+    } else {
+      errEl.textContent = '❌ ' + (data.error || 'Invalid login');
+      btn.disabled = false;
+      btn.textContent = 'Login';
+    }
+  } catch (e) {
+    console.error('Login error:', e);
+    errEl.textContent = '❌ ' + e.message;
+    btn.disabled = false;
+    btn.textContent = 'Login';
   }
 }
+
+// Enter key support
+document.getElementById('p').addEventListener('keypress', e => {
+  if (e.key === 'Enter') login();
+});
+document.getElementById('u').addEventListener('keypress', e => {
+  if (e.key === 'Enter') login();
+});
 </script>
 </body>
 </html>
