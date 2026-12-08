@@ -29,7 +29,6 @@ async function connectDB() {
     await mongoose.connect(process.env.MONGODB_URI);
     console.log('✅ MongoDB connected:', mongoose.connection.name);
 
-    // Admin
     const adminUsername = process.env.ADMIN_USER || 'admin';
     const adminPassword = process.env.ADMIN_PASS || 'nimnex123';
     const exists = await User.findOne({ username: adminUsername });
@@ -40,12 +39,11 @@ async function connectDB() {
       console.log('✅ Default admin created:', adminUsername);
     } else {
       const ok = await bcrypt.compare(adminPassword, exists.password);
-      console.log('   Admin password match with env:', ok ? '✅ YES' : '❌ NO');
+      console.log('   Admin password match:', ok ? '✅ YES' : '❌ NO');
     }
 
-    // Settings
     const settings = [
-      { key: 'logo_url', value: '' },  // ⚠️ Empty — user must upload
+      { key: 'logo_url', value: '' },
       { key: 'brand_name', value: 'NIMNEX BRAND' },
       { key: 'whatsapp', value: '0784280074' }
     ];
@@ -53,16 +51,12 @@ async function connectDB() {
       await Setting.updateOne({ key: s.key }, { $setOnInsert: s }, { upsert: true });
     }
 
-    // Migrate old invoices
     const migResult = await Invoice.updateMany(
       { needsDelivery: { $exists: false } },
       { $set: { needsDelivery: false, delivery_status: 'not_required' } }
     );
-    if (migResult.modifiedCount > 0) {
-      console.log('✅ Migrated', migResult.modifiedCount, 'old invoices');
-    }
+    if (migResult.modifiedCount > 0) console.log('✅ Migrated', migResult.modifiedCount, 'invoices');
 
-    // Migrate old journal entries (accountType)
     const oldJournal = await Journal.find({});
     let jMig = 0;
     for (const j of oldJournal) {
@@ -89,13 +83,7 @@ async function connectDB() {
         jMig++;
       }
     }
-    if (jMig > 0) console.log('✅ Migrated', jMig, 'journal entries');
-
-    // Migrate logo_url from /uploads/logo.jpg to empty (so user re-uploads)
-    const logoSetting = await Setting.findOne({ key: 'logo_url' });
-    if (logoSetting && logoSetting.value === '/uploads/logo.jpg') {
-      console.log('⚠️ Logo URL is file-based — please re-upload via Settings');
-    }
+    if (jMig > 0) console.log('✅ Migrated', jMig, 'journals');
 
     console.log('✅ System ready');
   } catch (err) {
@@ -210,10 +198,8 @@ async function getAccountBalances() {
     const isDebitNormal = ['cash', 'bank', 'receivable', 'expense', 'cogs', 'inventory'].includes(type);
     const balance = isDebitNormal ? (r.debit - r.credit) : (r.credit - r.debit);
     balances[r._id] = {
-      account: r._id,
-      type,
-      debit: r.debit || 0,
-      credit: r.credit || 0,
+      account: r._id, type,
+      debit: r.debit || 0, credit: r.credit || 0,
       balance: Math.round(balance * 100) / 100,
       normal: isDebitNormal ? 'debit' : 'credit'
     };
@@ -685,9 +671,7 @@ app.put('/api/invoices/:id/delivery', auth, async (req, res) => {
     if (!inv.needsDelivery) {
       return res.status(400).json({ error: 'This invoice has no delivery' });
     }
-    await Invoice.findByIdAndUpdate(req.params.id, {
-      delivery_status: req.body.delivery_status
-    });
+    await Invoice.findByIdAndUpdate(req.params.id, { delivery_status: req.body.delivery_status });
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -777,7 +761,7 @@ app.delete('/api/expenses/:id', auth, async (req, res) => {
 });
 
 // ============================================================
-// JOURNAL
+// JOURNAL — with Edit & Delete
 // ============================================================
 app.get('/api/journal', auth, async (req, res) => {
   const list = await Journal.find().sort({ createdAt: -1 }).limit(500);
@@ -787,6 +771,14 @@ app.get('/api/journal', auth, async (req, res) => {
 app.post('/api/journal', auth, async (req, res) => {
   try {
     const { date, description, lines } = req.body;
+    if (!lines || !lines.length) return res.status(400).json({ error: 'No lines' });
+
+    const td = lines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
+    const tc = lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
+    if (Math.abs(td - tc) > 0.01) {
+      return res.status(400).json({ error: `Not balanced: Debit ${td} vs Credit ${tc}` });
+    }
+
     const j = await postJournal({
       date: date || new Date(), refType: 'manual',
       description, lines, createdBy: req.user.username
@@ -795,11 +787,55 @@ app.post('/api/journal', auth, async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
+// ✏️ EDIT
+app.put('/api/journal/:id', auth, async (req, res) => {
+  try {
+    const j = await Journal.findById(req.params.id);
+    if (!j) return res.status(404).json({ error: 'Entry not found' });
+
+    const { description, lines, date } = req.body;
+
+    if (lines && lines.length) {
+      const td = lines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
+      const tc = lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
+      if (Math.abs(td - tc) > 0.01) {
+        return res.status(400).json({ error: `Not balanced: Debit ${td} vs Credit ${tc}` });
+      }
+
+      j.lines = lines.map(l => ({
+        account: l.account || 'Unknown',
+        accountType: l.accountType || detectAccountType(l.account),
+        debit: Number(l.debit) || 0,
+        credit: Number(l.credit) || 0
+      }));
+    }
+
+    if (description !== undefined) j.description = description;
+    if (date) j.date = new Date(date);
+    j.markModified('lines');
+    await j.save();
+
+    console.log('✏️ Journal edited:', j._id);
+    res.json({ ok: true, id: j._id });
+  } catch (e) {
+    console.error('Journal edit error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// 🗑️ DELETE
 app.delete('/api/journal/:id', auth, async (req, res) => {
   try {
+    const j = await Journal.findById(req.params.id);
+    if (!j) return res.status(404).json({ error: 'Entry not found' });
+
     await Journal.findByIdAndDelete(req.params.id);
-    res.json({ ok: true });
-  } catch (e) { res.status(400).json({ error: e.message }); }
+    console.log('🗑️ Journal deleted:', j._id, '| type:', j.refType);
+    res.json({ ok: true, message: 'Entry deleted', refType: j.refType, id: j._id });
+  } catch (e) {
+    console.error('Journal delete error:', e);
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // ============================================================
@@ -858,6 +894,7 @@ app.get('/api/money/summary', auth, async (req, res) => {
           totalOut += line.credit || 0;
           if (line.debit > 0 || line.credit > 0) {
             cashTransactions.push({
+              journalId: j._id.toString(),
               date: j.date,
               description: j.description,
               refType: j.refType,
@@ -1159,7 +1196,7 @@ app.get('/api/refresh-all', auth, async (req, res) => {
 });
 
 // ============================================================
-// SETTINGS / LOGO — IMPROVED
+// SETTINGS / LOGO
 // ============================================================
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, 'uploads/'),
@@ -1168,49 +1205,34 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
+  limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const allowed = ['image/jpeg', 'image/png', 'image/jpg', 'image/webp', 'image/gif'];
     if (allowed.includes(file.mimetype)) cb(null, true);
-    else cb(new Error('Only images allowed (JPEG/PNG/WebP/GIF)'));
+    else cb(new Error('Only images allowed'));
   }
 });
 
 app.post('/api/upload-logo', auth, upload.single('logo'), async (req, res) => {
   try {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    if (!req.file) return res.status(400).json({ error: 'No file' });
 
     const filePath = req.file.path;
     let ext = path.extname(req.file.filename).toLowerCase().replace('.', '') || 'jpeg';
     if (ext === 'jpg') ext = 'jpeg';
 
     const data = fs.readFileSync(filePath);
-
-    // Validate file size (must be > 100 bytes for valid image)
     if (data.length < 100) {
       fs.unlinkSync(filePath);
-      return res.status(400).json({ error: 'File too small — invalid image' });
+      return res.status(400).json({ error: 'File too small' });
     }
 
     const base64 = `data:image/${ext};base64,${data.toString('base64')}`;
-
-    await Setting.findOneAndUpdate(
-      { key: 'logo_url' },
-      { value: base64 },
-      { upsert: true }
-    );
-
+    await Setting.findOneAndUpdate({ key: 'logo_url' }, { value: base64 }, { upsert: true });
     fs.unlinkSync(filePath);
 
-    console.log('✅ Logo uploaded, size:', (data.length / 1024).toFixed(1), 'KB');
-
-    res.json({
-      ok: true,
-      url: 'saved-to-db',
-      size: data.length,
-      type: ext,
-      message: 'Logo saved as Base64 in MongoDB (' + (data.length / 1024).toFixed(1) + 'KB)'
-    });
+    console.log('✅ Logo uploaded:', (data.length / 1024).toFixed(1), 'KB');
+    res.json({ ok: true, size: data.length, type: ext });
   } catch (e) {
     console.error('Logo upload error:', e);
     if (req.file && fs.existsSync(req.file.path)) {
@@ -1221,32 +1243,21 @@ app.post('/api/upload-logo', auth, upload.single('logo'), async (req, res) => {
 });
 
 app.put('/api/logo-url', auth, async (req, res) => {
-  try {
-    const url = (req.body.url || '').trim();
-    if (!url) return res.status(400).json({ error: 'URL required' });
-    await Setting.findOneAndUpdate({ key: 'logo_url' }, { value: url }, { upsert: true });
-    res.json({ ok: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const url = (req.body.url || '').trim();
+  if (!url) return res.status(400).json({ error: 'URL required' });
+  await Setting.findOneAndUpdate({ key: 'logo_url' }, { value: url }, { upsert: true });
+  res.json({ ok: true });
 });
 
-// Clear logo
 app.delete('/api/logo', auth, async (req, res) => {
-  try {
-    await Setting.findOneAndUpdate({ key: 'logo_url' }, { value: '' }, { upsert: true });
-    res.json({ ok: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  await Setting.findOneAndUpdate({ key: 'logo_url' }, { value: '' }, { upsert: true });
+  res.json({ ok: true });
 });
 
 app.get('/api/settings', async (req, res) => {
   const list = await Setting.find();
   const s = {};
   list.forEach(r => s[r.key] = r.value);
-
-  // If logo_url is a file path (old style), return empty so client falls back
-  if (s.logo_url && s.logo_url.startsWith('/uploads/')) {
-    console.log('⚠️ Settings: logo_url is file-based. Client will fallback.');
-  }
-
   res.json(s);
 });
 
@@ -1270,7 +1281,7 @@ app.get('/api/health', (req, res) => {
 connectDB().then(() => {
   app.listen(PORT, () => {
     console.log('==========================================');
-    console.log(`✅ NIMNEX POS v3.5 running on port ${PORT}`);
+    console.log(`✅ NIMNEX POS v3.6 running on port ${PORT}`);
     console.log('==========================================');
   });
 });
