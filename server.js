@@ -22,13 +22,14 @@ app.use('/uploads', express.static('uploads'));
 if (!fs.existsSync('uploads')) fs.mkdirSync('uploads');
 
 // ============================================================
-// DB CONNECT
+// DB CONNECT + MIGRATIONS
 // ============================================================
 async function connectDB() {
   try {
     await mongoose.connect(process.env.MONGODB_URI);
     console.log('✅ MongoDB connected:', mongoose.connection.name);
 
+    // Admin
     const adminUsername = process.env.ADMIN_USER || 'admin';
     const adminPassword = process.env.ADMIN_PASS || 'nimnex123';
     const exists = await User.findOne({ username: adminUsername });
@@ -42,6 +43,7 @@ async function connectDB() {
       console.log('   Admin password match with env:', ok ? '✅ YES' : '❌ NO');
     }
 
+    // Settings
     const settings = [
       { key: 'logo_url', value: '/uploads/logo.jpg' },
       { key: 'brand_name', value: 'NIMNEX BRAND' },
@@ -51,14 +53,43 @@ async function connectDB() {
       await Setting.updateOne({ key: s.key }, { $setOnInsert: s }, { upsert: true });
     }
 
-    // Migrate old invoices: add needsDelivery + delivery_status fields
+    // Migrate old invoices
     const migResult = await Invoice.updateMany(
       { needsDelivery: { $exists: false } },
       { $set: { needsDelivery: false, delivery_status: 'not_required' } }
     );
     if (migResult.modifiedCount > 0) {
-      console.log('✅ Migrated', migResult.modifiedCount, 'old invoices (delivery = not_required)');
+      console.log('✅ Migrated', migResult.modifiedCount, 'old invoices');
     }
+
+    // Migrate old journal entries (accountType)
+    const oldJournal = await Journal.find({});
+    let jMig = 0;
+    for (const j of oldJournal) {
+      let changed = false;
+      j.lines.forEach(line => {
+        if (!line.accountType) {
+          const a = (line.account || '').toLowerCase();
+          if (a.includes('cash')) line.accountType = 'cash';
+          else if (a.includes('bank')) line.accountType = 'bank';
+          else if (a.includes('receivable')) line.accountType = 'receivable';
+          else if (a.includes('payable')) line.accountType = 'payable';
+          else if (a.includes('sales')) line.accountType = 'sales';
+          else if (a.includes('cogs')) line.accountType = 'cogs';
+          else if (a.includes('inventory')) line.accountType = 'inventory';
+          else if (a.includes('expense')) line.accountType = 'expense';
+          else if (a.includes('capital')) line.accountType = 'capital';
+          else line.accountType = 'other';
+          changed = true;
+        }
+      });
+      if (changed) {
+        j.markModified('lines');
+        await j.save();
+        jMig++;
+      }
+    }
+    if (jMig > 0) console.log('✅ Migrated', jMig, 'journal entries');
 
     console.log('✅ System ready');
   } catch (err) {
@@ -84,7 +115,25 @@ async function nextNo(key, prefix) {
   return prefix + String(c.seq).padStart(6, '0');
 }
 
+function detectAccountType(accountName) {
+  const a = (accountName || '').toLowerCase();
+  if (a.includes('cash')) return 'cash';
+  if (a.includes('bank')) return 'bank';
+  if (a.includes('receivable')) return 'receivable';
+  if (a.includes('payable')) return 'payable';
+  if (a.includes('sales')) return 'sales';
+  if (a.includes('cogs')) return 'cogs';
+  if (a.includes('inventory')) return 'inventory';
+  if (a.includes('expense')) return 'expense';
+  if (a.includes('capital')) return 'capital';
+  return 'other';
+}
+
 async function postJournal({ date, ref, refType, description, lines, createdBy }) {
+  lines = lines.map(l => ({
+    ...l,
+    accountType: l.accountType || detectAccountType(l.account)
+  }));
   const td = lines.reduce((s, l) => s + (l.debit || 0), 0);
   const tc = lines.reduce((s, l) => s + (l.credit || 0), 0);
   if (Math.abs(td - tc) > 0.01) console.warn('⚠️ Journal unbalanced:', td, 'vs', tc);
@@ -134,6 +183,36 @@ async function applyInvoiceStock(items) {
       await Item.findByIdAndUpdate(it.id, { $inc: { stock: -it.qty } });
     }
   }
+}
+
+async function getAccountBalances() {
+  const result = await Journal.aggregate([
+    { $unwind: '$lines' },
+    {
+      $group: {
+        _id: { $ifNull: ['$lines.account', 'Unknown'] },
+        type: { $first: { $ifNull: ['$lines.accountType', 'other'] } },
+        debit: { $sum: '$lines.debit' },
+        credit: { $sum: '$lines.credit' }
+      }
+    }
+  ]);
+
+  const balances = {};
+  result.forEach(r => {
+    const type = r.type || 'other';
+    const isDebitNormal = ['cash', 'bank', 'receivable', 'expense', 'cogs', 'inventory'].includes(type);
+    const balance = isDebitNormal ? (r.debit - r.credit) : (r.credit - r.debit);
+    balances[r._id] = {
+      account: r._id,
+      type,
+      debit: r.debit || 0,
+      credit: r.credit || 0,
+      balance: Math.round(balance * 100) / 100,
+      normal: isDebitNormal ? 'debit' : 'credit'
+    };
+  });
+  return balances;
 }
 
 // ============================================================
@@ -327,9 +406,9 @@ app.post('/api/purchases', auth, async (req, res) => {
       ref: purchase._id.toString(), refType: 'purchase',
       description: 'Stock purchase ' + purchase_no,
       lines: [
-        { account: 'Inventory', debit: total, credit: 0 },
-        { account: 'Cash/Bank', debit: 0, credit: paid || 0 },
-        { account: 'Payable - ' + (supplier_name || 'Supplier'), debit: 0, credit: total - (paid || 0) }
+        { account: 'Inventory', accountType: 'inventory', debit: total, credit: 0 },
+        { account: 'Cash', accountType: 'cash', debit: 0, credit: paid || 0 },
+        { account: 'Payable - ' + (supplier_name || 'Supplier'), accountType: 'payable', debit: 0, credit: total - (paid || 0) }
       ],
       createdBy: req.user.username
     });
@@ -396,9 +475,9 @@ app.put('/api/purchases/:id', auth, async (req, res) => {
       ref: pur._id.toString(), refType: 'purchase',
       description: 'Purchase (edited) ' + pur.purchase_no,
       lines: [
-        { account: 'Inventory', debit: total, credit: 0 },
-        { account: 'Cash/Bank', debit: 0, credit: paid || 0 },
-        { account: 'Payable - ' + (supplier_name || 'Supplier'), debit: 0, credit: total - (paid || 0) }
+        { account: 'Inventory', accountType: 'inventory', debit: total, credit: 0 },
+        { account: 'Cash', accountType: 'cash', debit: 0, credit: paid || 0 },
+        { account: 'Payable - ' + (supplier_name || 'Supplier'), accountType: 'payable', debit: 0, credit: total - (paid || 0) }
       ],
       createdBy: req.user.username
     });
@@ -428,7 +507,7 @@ app.delete('/api/purchases/:id', auth, async (req, res) => {
 });
 
 // ============================================================
-// INVOICES (WITH ITEM-LEVEL DELIVERY)
+// INVOICES
 // ============================================================
 app.get('/api/invoices', auth, async (req, res) => {
   const list = await Invoice.find().sort({ createdAt: -1 }).limit(500);
@@ -489,11 +568,11 @@ app.post('/api/invoices', auth, async (req, res) => {
       ref: invoice._id.toString(), refType: 'invoice',
       description: 'Sale ' + invoice_no + ' to ' + (customer_name || 'Walk-in'),
       lines: [
-        { account: 'Cash/Bank', debit: paid || 0, credit: 0 },
-        { account: 'Receivable', debit: total - (paid || 0), credit: 0 },
-        { account: 'Sales', debit: 0, credit: total },
-        { account: 'COGS', debit: totalCost, credit: 0 },
-        { account: 'Inventory', debit: 0, credit: totalCost }
+        { account: 'Cash', accountType: 'cash', debit: paid || 0, credit: 0 },
+        { account: 'Receivable', accountType: 'receivable', debit: total - (paid || 0), credit: 0 },
+        { account: 'Sales', accountType: 'sales', debit: 0, credit: total },
+        { account: 'COGS', accountType: 'cogs', debit: totalCost, credit: 0 },
+        { account: 'Inventory', accountType: 'inventory', debit: 0, credit: totalCost }
       ],
       createdBy: req.user.username
     });
@@ -565,11 +644,11 @@ app.put('/api/invoices/:id', auth, async (req, res) => {
       ref: inv._id.toString(), refType: 'invoice',
       description: 'Sale (edited) ' + inv.invoice_no + ' to ' + (customer_name || 'Walk-in'),
       lines: [
-        { account: 'Cash/Bank', debit: paid || 0, credit: 0 },
-        { account: 'Receivable', debit: total - (paid || 0), credit: 0 },
-        { account: 'Sales', debit: 0, credit: total },
-        { account: 'COGS', debit: totalCost, credit: 0 },
-        { account: 'Inventory', debit: 0, credit: totalCost }
+        { account: 'Cash', accountType: 'cash', debit: paid || 0, credit: 0 },
+        { account: 'Receivable', accountType: 'receivable', debit: total - (paid || 0), credit: 0 },
+        { account: 'Sales', accountType: 'sales', debit: 0, credit: total },
+        { account: 'COGS', accountType: 'cogs', debit: totalCost, credit: 0 },
+        { account: 'Inventory', accountType: 'inventory', debit: 0, credit: totalCost }
       ],
       createdBy: req.user.username
     });
@@ -623,8 +702,8 @@ app.put('/api/invoices/:id/payment', auth, async (req, res) => {
       ref: inv._id.toString(), refType: 'invoice',
       description: 'Payment received for ' + inv.invoice_no,
       lines: [
-        { account: 'Cash/Bank', debit: amount, credit: 0 },
-        { account: 'Receivable', debit: 0, credit: amount }
+        { account: 'Cash', accountType: 'cash', debit: amount, credit: 0 },
+        { account: 'Receivable', accountType: 'receivable', debit: 0, credit: amount }
       ],
       createdBy: req.user.username
     });
@@ -648,8 +727,8 @@ app.post('/api/expenses', auth, async (req, res) => {
       ref: e._id.toString(), refType: 'expense',
       description: 'Expense: ' + e.title,
       lines: [
-        { account: 'Expense - ' + (e.category || 'Other'), debit: e.amount, credit: 0 },
-        { account: 'Cash/Bank', debit: 0, credit: e.amount }
+        { account: 'Expense - ' + (e.category || 'Other'), accountType: 'expense', debit: e.amount, credit: 0 },
+        { account: 'Cash', accountType: 'cash', debit: 0, credit: e.amount }
       ],
       createdBy: req.user.username
     });
@@ -670,8 +749,8 @@ app.put('/api/expenses/:id', auth, async (req, res) => {
       ref: exp._id.toString(), refType: 'expense',
       description: 'Expense (edited): ' + exp.title,
       lines: [
-        { account: 'Expense - ' + (exp.category || 'Other'), debit: exp.amount, credit: 0 },
-        { account: 'Cash/Bank', debit: 0, credit: exp.amount }
+        { account: 'Expense - ' + (exp.category || 'Other'), accountType: 'expense', debit: exp.amount, credit: 0 },
+        { account: 'Cash', accountType: 'cash', debit: 0, credit: exp.amount }
       ],
       createdBy: req.user.username
     });
@@ -715,6 +794,242 @@ app.delete('/api/journal/:id', auth, async (req, res) => {
     await Journal.findByIdAndDelete(req.params.id);
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// ============================================================
+// MONEY MANAGEMENT
+// ============================================================
+app.get('/api/money/balances', auth, async (req, res) => {
+  try {
+    const balances = await getAccountBalances();
+    const grouped = {
+      cash: { total: 0, accounts: [] },
+      bank: { total: 0, accounts: [] },
+      receivable: { total: 0, accounts: [] },
+      payable: { total: 0, accounts: [] },
+      sales: { total: 0, accounts: [] },
+      expense: { total: 0, accounts: [] },
+      cogs: { total: 0, accounts: [] },
+      inventory: { total: 0, accounts: [] },
+      capital: { total: 0, accounts: [] },
+      other: { total: 0, accounts: [] }
+    };
+    Object.values(balances).forEach(b => {
+      const type = b.type || 'other';
+      if (grouped[type]) {
+        grouped[type].accounts.push(b);
+        grouped[type].total += b.balance;
+      } else {
+        grouped.other.accounts.push(b);
+        grouped.other.total += b.balance;
+      }
+    });
+    Object.keys(grouped).forEach(k => {
+      grouped[k].total = Math.round(grouped[k].total * 100) / 100;
+    });
+    res.json(grouped);
+  } catch (e) {
+    console.error('Balances error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/money/summary', auth, async (req, res) => {
+  try {
+    const days = parseInt(req.query.days) || 30;
+    const since = new Date();
+    since.setDate(since.getDate() - days);
+
+    const entries = await Journal.find({ date: { $gte: since } }).sort({ date: -1 });
+    let totalIn = 0, totalOut = 0;
+    const cashTransactions = [];
+
+    entries.forEach(j => {
+      j.lines.forEach(line => {
+        const isCash = ['cash', 'bank'].includes(line.accountType);
+        if (isCash) {
+          totalIn += line.debit || 0;
+          totalOut += line.credit || 0;
+          if (line.debit > 0 || line.credit > 0) {
+            cashTransactions.push({
+              date: j.date,
+              description: j.description,
+              refType: j.refType,
+              account: line.account,
+              in: line.debit || 0,
+              out: line.credit || 0
+            });
+          }
+        }
+      });
+    });
+
+    res.json({
+      totalIn: Math.round(totalIn * 100) / 100,
+      totalOut: Math.round(totalOut * 100) / 100,
+      netFlow: Math.round((totalIn - totalOut) * 100) / 100,
+      transactions: cashTransactions.slice(0, 100)
+    });
+  } catch (e) {
+    console.error('Summary error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/money/transfer', auth, async (req, res) => {
+  try {
+    const { fromAccount, toAccount, amount, description } = req.body;
+    if (!fromAccount || !toAccount || !amount || amount <= 0) {
+      return res.status(400).json({ error: 'Missing required fields' });
+    }
+    if (fromAccount === toAccount) {
+      return res.status(400).json({ error: 'From and To accounts must be different' });
+    }
+    const fromType = fromAccount.toLowerCase().includes('bank') ? 'bank' : 'cash';
+    const toType = toAccount.toLowerCase().includes('bank') ? 'bank' : 'cash';
+
+    const journal = await Journal.create({
+      date: new Date(),
+      refType: 'transfer',
+      description: description || `Transfer from ${fromAccount} to ${toAccount}`,
+      lines: [
+        { account: toAccount, accountType: toType, debit: amount, credit: 0 },
+        { account: fromAccount, accountType: fromType, debit: 0, credit: amount }
+      ],
+      createdBy: req.user.username
+    });
+    res.json({ ok: true, id: journal._id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.post('/api/money/capital', auth, async (req, res) => {
+  try {
+    const { type, amount, description } = req.body;
+    if (!type || !amount) return res.status(400).json({ error: 'Missing fields' });
+
+    let lines;
+    if (type === 'capital') {
+      lines = [
+        { account: 'Cash', accountType: 'cash', debit: amount, credit: 0 },
+        { account: 'Owner Capital', accountType: 'capital', debit: 0, credit: amount }
+      ];
+    } else if (type === 'drawing') {
+      lines = [
+        { account: 'Owner Drawings', accountType: 'other', debit: amount, credit: 0 },
+        { account: 'Cash', accountType: 'cash', debit: 0, credit: amount }
+      ];
+    } else {
+      return res.status(400).json({ error: 'Type must be capital or drawing' });
+    }
+
+    const journal = await Journal.create({
+      date: new Date(),
+      refType: type,
+      description: description || (type === 'capital' ? 'Owner capital injection' : 'Owner withdrawal'),
+      lines,
+      createdBy: req.user.username
+    });
+    res.json({ ok: true, id: journal._id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.get('/api/money/trial-balance', auth, async (req, res) => {
+  try {
+    const balances = await getAccountBalances();
+    const accounts = Object.values(balances).map(b => ({
+      account: b.account,
+      type: b.type,
+      debit: b.normal === 'debit' ? b.balance : 0,
+      credit: b.normal === 'credit' ? b.balance : 0
+    }));
+
+    const totalDebit = accounts.reduce((s, a) => s + a.debit, 0);
+    const totalCredit = accounts.reduce((s, a) => s + a.credit, 0);
+
+    res.json({
+      accounts,
+      totalDebit: Math.round(totalDebit * 100) / 100,
+      totalCredit: Math.round(totalCredit * 100) / 100,
+      balanced: Math.abs(totalDebit - totalCredit) < 0.01
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/money/pnl', auth, async (req, res) => {
+  try {
+    const balances = await getAccountBalances();
+    const sales = balances['Sales']?.balance || 0;
+    const cogs = balances['COGS']?.balance || 0;
+    const inventory = balances['Inventory']?.balance || 0;
+
+    let expenses = 0;
+    Object.values(balances).forEach(b => {
+      if (b.type === 'expense') expenses += b.balance;
+    });
+
+    const grossProfit = sales - cogs;
+    const netProfit = grossProfit - expenses;
+
+    res.json({
+      sales: Math.round(sales * 100) / 100,
+      cogs: Math.round(cogs * 100) / 100,
+      grossProfit: Math.round(grossProfit * 100) / 100,
+      expenses: Math.round(expenses * 100) / 100,
+      netProfit: Math.round(netProfit * 100) / 100,
+      inventory: Math.round(inventory * 100) / 100
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/money/daily-flow', auth, async (req, res) => {
+  try {
+    const days = parseInt(req.query.days) || 30;
+    const since = new Date();
+    since.setDate(since.getDate() - days);
+
+    const data = await Journal.aggregate([
+      { $match: { date: { $gte: since } } },
+      { $unwind: '$lines' },
+      { $match: { 'lines.accountType': { $in: ['cash', 'bank'] } } },
+      {
+        $group: {
+          _id: { $dateToString: { format: '%Y-%m-%d', date: '$date' } },
+          in: { $sum: '$lines.debit' },
+          out: { $sum: '$lines.credit' }
+        }
+      },
+      { $sort: { _id: 1 } }
+    ]);
+
+    res.json(data.map(d => ({
+      date: d._id,
+      in: Math.round(d.in * 100) / 100,
+      out: Math.round(d.out * 100) / 100,
+      net: Math.round((d.in - d.out) * 100) / 100
+    })));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/money/migrate-accounts', auth, async (req, res) => {
+  try {
+    const all = await Journal.find({});
+    let updated = 0;
+    for (const j of all) {
+      let changed = false;
+      j.lines.forEach(line => {
+        if (!line.accountType) {
+          line.accountType = detectAccountType(line.account);
+          changed = true;
+        }
+      });
+      if (changed) {
+        j.markModified('lines');
+        await j.save();
+        updated++;
+      }
+    }
+    res.json({ ok: true, updated });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // ============================================================
@@ -890,7 +1205,7 @@ app.get('/api/health', (req, res) => {
 connectDB().then(() => {
   app.listen(PORT, () => {
     console.log('==========================================');
-    console.log(`✅ NIMNEX POS v3.2 running on port ${PORT}`);
+    console.log(`✅ NIMNEX POS v3.4 running on port ${PORT}`);
     console.log('==========================================');
   });
 });
