@@ -1,90 +1,158 @@
+// ============================================================
+// NIMNEX POS v3.1 — Dashboard JS
+// ============================================================
 const token = localStorage.getItem('token');
 if (!token) location.href = '/';
 const API = '/api';
 const H = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token };
 const HA = { 'Authorization': 'Bearer ' + token };
 
+// Cache
+let DATA = {
+  stats: null, invoices: [], items: [], customers: [],
+  suppliers: [], purchases: [], expenses: [], journal: []
+};
+let itemsCache = [];
+let customersCache = [];
+let suppliersCache = [];
+let billItems = [];
+let purchaseItems = [];
+let currentPage = 'dash';
+
+// ============================================================
+// UTILS
+// ============================================================
 function logout() { localStorage.removeItem('token'); location.href = '/'; }
 function closeModal(id) { document.getElementById(id).classList.remove('show'); }
 function openModal(id) { document.getElementById(id).classList.add('show'); }
+function fmt(n) { return 'Rs ' + Number(n || 0).toLocaleString(); }
+function esc(s) { return String(s || '').replace(/'/g, "\\'").replace(/"/g, '&quot;'); }
+function toast(msg, type) {
+  const t = document.createElement('div');
+  t.className = 'toast ' + (type || 'success');
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3000);
+}
+function confirmDelete(msg) {
+  return confirm('⚠️ DELETE කරන්නද?\n\n' + msg + '\n\nමේක undo කරන්න බෑ!');
+}
+
 document.getElementById('whoami').textContent = '👤 ' + (localStorage.getItem('username') || 'admin');
 
+// ============================================================
+// GLOBAL REFRESH
+// ============================================================
+async function refreshAll(silent) {
+  try {
+    const r = await fetch(API + '/refresh-all', { headers: H });
+    DATA = await r.json();
+    itemsCache = DATA.items;
+    customersCache = DATA.customers;
+    suppliersCache = DATA.suppliers;
+    renderCurrentPage();
+    if (!silent) toast('✅ System updated');
+  } catch (e) {
+    console.error('Refresh failed:', e);
+    if (!silent) toast('❌ Refresh failed', 'error');
+  }
+}
+
+function renderCurrentPage() {
+  if (currentPage === 'dash') renderDashboard(DATA.stats, DATA.invoices);
+  else if (currentPage === 'invoices') renderInvoices(DATA.invoices);
+  else if (currentPage === 'items') renderItems(DATA.items);
+  else if (currentPage === 'customers') renderCustomers(DATA.customers);
+  else if (currentPage === 'suppliers') renderSuppliers(DATA.suppliers);
+  else if (currentPage === 'purchases') renderPurchases(DATA.purchases);
+  else if (currentPage === 'delivery') renderDelivery(DATA.invoices);
+  else if (currentPage === 'journal') renderJournal(DATA.journal);
+  else if (currentPage === 'expenses') renderExpenses(DATA.expenses);
+}
+
+// ============================================================
+// PAGE SWITCH
+// ============================================================
 function showPage(page, el) {
+  currentPage = page;
   document.querySelectorAll('[id^="page-"]').forEach(p => p.style.display = 'none');
   document.getElementById('page-' + page).style.display = 'block';
   document.querySelectorAll('.nav a').forEach(a => a.classList.remove('active'));
   if (el) el.classList.add('active');
   document.getElementById('sidebar').classList.remove('open');
 
-  const loaders = {
-    dash: loadDashboard, invoices: loadInvoices, items: loadItems,
-    customers: loadCustomers, suppliers: loadSuppliers, purchases: loadPurchases,
-    delivery: loadDelivery, journal: loadJournal, expenses: loadExpenses,
-    settings: loadSettings, newbill: prepareNewBill
-  };
-  if (loaders[page]) loaders[page]();
+  if (page === 'newbill') { prepareNewBill(); return; }
+  if (page === 'settings') { loadSettings(); return; }
+  refreshAll(true);
 }
 
-// ============ DASHBOARD ============
-async function loadDashboard() {
-  const s = await fetch(API + '/stats', { headers: H }).then(r => r.json());
-  const fmt = n => 'Rs ' + Number(n || 0).toLocaleString();
+// ============================================================
+// DASHBOARD
+// ============================================================
+function renderDashboard(s, inv) {
+  if (!s) return;
   document.getElementById('statsGrid').innerHTML = `
     <div class="stat-card"><h4>Total Invoices</h4><div class="val">${s.total_invoices}</div></div>
     <div class="stat-card red"><h4>Total Sales</h4><div class="val red">${fmt(s.total_sales)}</div></div>
     <div class="stat-card"><h4>Gross Profit</h4><div class="val gold">${fmt(s.gross_profit)}</div></div>
-    <div class="stat-card"><h4>Total Expenses</h4><div class="val red">${fmt(s.total_expenses)}</div></div>
-    <div class="stat-card"><h4>Net Profit</h4><div class="val gold" style="font-size:22px">${fmt(s.net_profit)}</div></div>
+    <div class="stat-card red"><h4>Expenses</h4><div class="val red">${fmt(s.total_expenses)}</div></div>
+    <div class="stat-card green"><h4>Net Profit</h4><div class="val green" style="font-size:22px">${fmt(s.net_profit)}</div></div>
     <div class="stat-card"><h4>Pending Balance</h4><div class="val gold">${fmt(s.total_balance)}</div></div>
-    <div class="stat-card"><h4>Low Stock</h4><div class="val red">${s.low_stock}</div></div>
+    <div class="stat-card red"><h4>Low Stock</h4><div class="val red">${s.low_stock}</div></div>
     <div class="stat-card"><h4>Pending Delivery</h4><div class="val gold">${s.pending_delivery}</div></div>
     <div class="stat-card"><h4>Suppliers</h4><div class="val">${s.supplier_count}</div></div>
     <div class="stat-card"><h4>Customers</h4><div class="val">${s.customer_count}</div></div>
   `;
-
-  // Daily profit chart (simple bar chart with divs)
-  try {
-    const data = await fetch(API + '/reports/daily-profit', { headers: H }).then(r => r.json());
-    if (!data.length) { document.getElementById('profitChart').innerHTML = '<p style="color:#888;padding:20px">No data yet</p>'; }
-    else {
-      const max = Math.max(...data.map(d => d.profit), 1);
-      document.getElementById('profitChart').innerHTML = `
-        <div style="display:flex;align-items:flex-end;gap:4px;height:100%;padding:10px;overflow-x:auto">
-          ${data.map(d => `
-            <div style="flex:1;min-width:20px;display:flex;flex-direction:column;align-items:center">
-              <div style="background:linear-gradient(180deg,var(--gold),var(--red));height:${(d.profit / max * 200) || 2}px;width:100%;border-radius:4px 4px 0 0;min-height:2px" title="${d._id}: Rs ${d.profit.toLocaleString()}"></div>
-              <div style="font-size:9px;color:#888;margin-top:4px;transform:rotate(-45deg);white-space:nowrap">${d._id.slice(5)}</div>
-            </div>`).join('')}
-        </div>`;
-    }
-  } catch (e) {}
-
-  const inv = await fetch(API + '/invoices', { headers: H }).then(r => r.json());
   document.getElementById('recentInv').innerHTML = inv.slice(0, 5).map(i => `
     <tr><td>${i.invoice_no}</td><td>${i.customer_name || '-'}</td>
     <td>${fmt(i.total)}</td><td style="color:var(--gold)">${fmt(i.profit)}</td>
     <td>${fmt(i.balance)}</td>
     <td><span class="badge badge-${i.status}">${i.status}</span></td></tr>`).join('');
+  loadProfitChart();
 }
 
-// ============ ITEMS ============
-let itemsCache = [], suppliersCache = [];
-async function loadItems() {
-  itemsCache = await fetch(API + '/items', { headers: H }).then(r => r.json());
-  suppliersCache = await fetch(API + '/suppliers', { headers: H }).then(r => r.json());
-  document.getElementById('itemsTable').innerHTML = itemsCache.map(i => `
+async function loadProfitChart() {
+  try {
+    const data = await fetch(API + '/reports/daily-profit', { headers: H }).then(r => r.json());
+    const el = document.getElementById('profitChart');
+    if (!el) return;
+    if (!data.length) {
+      el.innerHTML = '<div class="empty"><div class="icon">📊</div>No sales data yet</div>';
+      return;
+    }
+    const max = Math.max(...data.map(d => d.profit), 1);
+    el.innerHTML = `
+      <div style="display:flex;align-items:flex-end;gap:4px;height:230px;padding:10px;min-width:${data.length * 30}px">
+        ${data.map(d => `
+          <div style="flex:1;min-width:24px;display:flex;flex-direction:column;align-items:center">
+            <div style="background:linear-gradient(180deg,var(--gold),var(--red));height:${(d.profit / max * 180) || 2}px;width:100%;border-radius:4px 4px 0 0;min-height:2px" title="${d._id}: Rs ${d.profit.toLocaleString()}"></div>
+            <div style="font-size:9px;color:#888;margin-top:4px;writing-mode:vertical-rl;height:50px">${d._id.slice(5)}</div>
+          </div>`).join('')}
+      </div>`;
+  } catch (e) { console.error(e); }
+}
+
+// ============================================================
+// ITEMS
+// ============================================================
+function renderItems(list) {
+  if (!list.length) {
+    document.getElementById('itemsTable').innerHTML = '<tr><td colspan="9"><div class="empty"><div class="icon">📦</div>No items</div></td></tr>';
+    return;
+  }
+  document.getElementById('itemsTable').innerHTML = list.map(i => `
     <tr>
       <td>${i.code || '-'}</td>
       <td>${i.name} ${i.isCustomOrder ? '🎨' : ''}</td>
-      <td>${i.category || '-'} ${i.subCategory ? '/ ' + i.subCategory : ''}</td>
+      <td>${i.category || '-'}${i.subCategory ? ' / ' + i.subCategory : ''}</td>
       <td>${i.hasVariants ? i.variants.length + ' variants' : '-'}</td>
-      <td>Rs ${(i.cost || 0).toLocaleString()}</td>
-      <td>Rs ${(i.price || 0).toLocaleString()}</td>
+      <td>${fmt(i.cost)}</td>
+      <td>${fmt(i.price)}</td>
       <td style="color:${i.stock <= (i.lowStockThreshold || 5) ? 'var(--red)' : '#fff'}">${i.stock}</td>
       <td>${i.supplierName || '-'}</td>
-      <td>
-        <button class="btn btn-sm btn-gold" onclick='editItem(${JSON.stringify(i).replace(/'/g, "\\'")})'>Edit</button>
-        <button class="btn btn-sm btn-danger" onclick="delItem('${i._id}')">Del</button>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn btn-sm btn-gold" onclick='editItem(${JSON.stringify(i).replace(/'/g, "\\'")})'>✏️</button>
+        <button class="btn btn-sm btn-danger" onclick="deleteItem('${i._id}', '${esc(i.name)}')">🗑️</button>
       </td>
     </tr>`).join('');
 }
@@ -96,11 +164,10 @@ function toggleVariants() {
 
 function addVariantRow(size = '', color = '', stock = 0) {
   const row = document.createElement('div');
-  row.style.cssText = 'display:flex;gap:6px;margin-bottom:6px';
   row.innerHTML = `
-    <input placeholder="Size (S/M/L)" value="${size}" class="v-size" style="flex:1;padding:8px;background:var(--black);border:1px solid #333;color:#fff;border-radius:6px">
-    <input placeholder="Colour" value="${color}" class="v-color" style="flex:1;padding:8px;background:var(--black);border:1px solid #333;color:#fff;border-radius:6px">
-    <input placeholder="Stock" type="number" value="${stock}" class="v-stock" style="width:80px;padding:8px;background:var(--black);border:1px solid #333;color:#fff;border-radius:6px">
+    <input placeholder="Size (S/M/L)" value="${size}" class="v-size">
+    <input placeholder="Colour" value="${color}" class="v-color">
+    <input placeholder="Stock" type="number" value="${stock}" class="v-stock">
     <button class="btn btn-sm btn-danger" onclick="this.parentElement.remove()">✕</button>
   `;
   document.getElementById('variantRows').appendChild(row);
@@ -114,7 +181,6 @@ function openItemModal() {
   document.getElementById('variantRows').innerHTML = '';
   document.getElementById('variantSection').style.display = 'none';
 
-  // fill suppliers dropdown
   const sel = document.getElementById('i_supplier');
   sel.innerHTML = '<option value="">-- None --</option>' +
     suppliersCache.map(s => `<option value="${s._id}">${s.name}</option>`).join('');
@@ -136,9 +202,8 @@ function editItem(it) {
   document.getElementById('i_custom').checked = !!it.isCustomOrder;
   toggleVariants();
 
-  if (it.supplier?._id || it.supplier) {
-    document.getElementById('i_supplier').value = it.supplier?._id || it.supplier;
-  }
+  const supId = it.supplier?._id || it.supplier;
+  if (supId) document.getElementById('i_supplier').value = supId;
 
   if (it.hasVariants && it.variants) {
     document.getElementById('variantRows').innerHTML = '';
@@ -158,7 +223,6 @@ async function saveItem() {
       if (size || color) variants.push({ size, color, stock });
     });
   }
-
   const supplierId = document.getElementById('i_supplier').value;
   const supplierName = suppliersCache.find(s => s._id === supplierId)?.name || '';
 
@@ -183,22 +247,33 @@ async function saveItem() {
   const res = await r.json();
   if (res.error) return alert('Error: ' + res.error);
   closeModal('itemModal');
-  loadItems();
+  toast('✅ Saved');
+  refreshAll(true);
 }
 
-async function delItem(id) {
-  if (!confirm('Delete?')) return;
-  await fetch(API + '/items/' + id, { method: 'DELETE', headers: H });
-  loadItems();
+async function deleteItem(id, name) {
+  if (!confirmDelete('Item: ' + name)) return;
+  const r = await fetch(API + '/items/' + id, { method: 'DELETE', headers: H });
+  if ((await r.json()).ok) { toast('✅ Item deleted'); refreshAll(true); }
 }
 
-// ============ CUSTOMERS ============
-let customersCache = [];
-async function loadCustomers() {
-  customersCache = await fetch(API + '/customers', { headers: H }).then(r => r.json());
-  document.getElementById('custTable').innerHTML = customersCache.map(c => `
-    <tr><td>${c.name}</td><td>${c.phone || '-'}</td><td>${c.address || '-'}</td>
-    <td><button class="btn btn-sm btn-gold" onclick='editCustomer(${JSON.stringify(c).replace(/'/g, "\\'")})'>Edit</button></td>
+// ============================================================
+// CUSTOMERS
+// ============================================================
+function renderCustomers(list) {
+  if (!list.length) {
+    document.getElementById('custTable').innerHTML = '<tr><td colspan="4"><div class="empty"><div class="icon">👥</div>No customers</div></td></tr>';
+    return;
+  }
+  document.getElementById('custTable').innerHTML = list.map(c => `
+    <tr>
+      <td>${c.name}</td>
+      <td>${c.phone || '-'}</td>
+      <td>${c.address || '-'}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn btn-sm btn-gold" onclick='editCustomer(${JSON.stringify(c).replace(/'/g, "\\'")})'>✏️</button>
+        <button class="btn btn-sm btn-danger" onclick="deleteCustomer('${c._id}', '${esc(c.name)}')">🗑️</button>
+      </td>
     </tr>`).join('');
 }
 
@@ -228,20 +303,36 @@ async function saveCustomer() {
   const method = id ? 'PUT' : 'POST';
   await fetch(url, { method, headers: H, body: JSON.stringify(data) });
   closeModal('custModal');
-  loadCustomers();
+  toast('✅ Saved');
+  refreshAll(true);
 }
 
-// ============ SUPPLIERS ============
-async function loadSuppliers() {
-  suppliersCache = await fetch(API + '/suppliers', { headers: H }).then(r => r.json());
-  document.getElementById('supTable').innerHTML = suppliersCache.map(s => `
-    <tr><td>${s.name}</td><td>${s.company || '-'}</td><td>${s.phone || '-'}</td>
-    <td>Rs ${(s.totalPaid || 0).toLocaleString()}</td>
-    <td style="color:var(--red)">Rs ${(s.totalOwed || 0).toLocaleString()}</td>
-    <td>
-      <button class="btn btn-sm btn-gold" onclick='editSupplier(${JSON.stringify(s).replace(/'/g, "\\'")})'>Edit</button>
-      <button class="btn btn-sm btn-danger" onclick="delSupplier('${s._id}')">Del</button>
-    </td></tr>`).join('');
+async function deleteCustomer(id, name) {
+  if (!confirmDelete('Customer: ' + name)) return;
+  const r = await fetch(API + '/customers/' + id, { method: 'DELETE', headers: H });
+  if ((await r.json()).ok) { toast('✅ Customer deleted'); refreshAll(true); }
+}
+
+// ============================================================
+// SUPPLIERS
+// ============================================================
+function renderSuppliers(list) {
+  if (!list.length) {
+    document.getElementById('supTable').innerHTML = '<tr><td colspan="6"><div class="empty"><div class="icon">🏭</div>No suppliers</div></td></tr>';
+    return;
+  }
+  document.getElementById('supTable').innerHTML = list.map(s => `
+    <tr>
+      <td>${s.name}</td>
+      <td>${s.company || '-'}</td>
+      <td>${s.phone || '-'}</td>
+      <td>${fmt(s.totalPaid)}</td>
+      <td style="color:var(--red)">${fmt(s.totalOwed)}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn btn-sm btn-gold" onclick='editSupplier(${JSON.stringify(s).replace(/'/g, "\\'")})'>✏️</button>
+        <button class="btn btn-sm btn-danger" onclick="deleteSupplier('${s._id}', '${esc(s.name)}')">🗑️</button>
+      </td>
+    </tr>`).join('');
 }
 
 function openSupModal() {
@@ -270,31 +361,43 @@ async function saveSupplier() {
   const method = id ? 'PUT' : 'POST';
   await fetch(url, { method, headers: H, body: JSON.stringify(data) });
   closeModal('supModal');
-  loadSuppliers();
+  toast('✅ Saved');
+  refreshAll(true);
 }
 
-async function delSupplier(id) {
-  if (!confirm('Delete?')) return;
-  await fetch(API + '/suppliers/' + id, { method: 'DELETE', headers: H });
-  loadSuppliers();
+async function deleteSupplier(id, name) {
+  if (!confirmDelete('Supplier: ' + name)) return;
+  const r = await fetch(API + '/suppliers/' + id, { method: 'DELETE', headers: H });
+  if ((await r.json()).ok) { toast('✅ Deleted'); refreshAll(true); }
 }
 
-// ============ PURCHASES ============
-let purchaseItems = [];
-async function loadPurchases() {
-  const list = await fetch(API + '/purchases', { headers: H }).then(r => r.json());
+// ============================================================
+// PURCHASES
+// ============================================================
+function renderPurchases(list) {
+  if (!list.length) {
+    document.getElementById('purTable').innerHTML = '<tr><td colspan="7"><div class="empty"><div class="icon">📥</div>No purchases</div></td></tr>';
+    return;
+  }
   document.getElementById('purTable').innerHTML = list.map(p => `
-    <tr><td>${p.purchase_no}</td><td>${p.supplier_name || '-'}</td>
-    <td>Rs ${(p.total || 0).toLocaleString()}</td>
-    <td>Rs ${(p.paid || 0).toLocaleString()}</td>
-    <td style="color:var(--red)">Rs ${(p.balance || 0).toLocaleString()}</td>
-    <td>${new Date(p.createdAt).toLocaleDateString()}</td></tr>`).join('');
+    <tr>
+      <td>${p.purchase_no}</td>
+      <td>${p.supplier_name || '-'}</td>
+      <td>${fmt(p.total)}</td>
+      <td>${fmt(p.paid)}</td>
+      <td style="color:var(--red)">${fmt(p.balance)}</td>
+      <td>${new Date(p.createdAt).toLocaleDateString()}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn btn-sm btn-gold" onclick='editPurchaseById("${p._id}")'>✏️</button>
+        <button class="btn btn-sm btn-danger" onclick="deletePurchase('${p._id}', '${esc(p.purchase_no)}')">🗑️</button>
+      </td>
+    </tr>`).join('');
 }
 
 async function openPurchaseModal() {
   purchaseItems = [];
-  itemsCache = await fetch(API + '/items', { headers: H }).then(r => r.json());
-  suppliersCache = await fetch(API + '/suppliers', { headers: H }).then(r => r.json());
+  window.__editingPurchaseId = null;
+  document.getElementById('purTitle').textContent = 'New Purchase (Stock In)';
 
   document.getElementById('p_supplier').innerHTML =
     '<option value="">-- Select Supplier --</option>' +
@@ -303,8 +406,17 @@ async function openPurchaseModal() {
   document.getElementById('p_item').innerHTML =
     itemsCache.map(i => `<option value="${i._id}">${i.name}</option>`).join('');
 
+  document.getElementById('p_paid').value = 0;
+  document.getElementById('p_ref').value = '';
+  document.getElementById('p_pmethod').value = 'cash';
+
   renderPurchaseItems();
   openModal('purchaseModal');
+}
+
+function closePurchaseModal() {
+  window.__editingPurchaseId = null;
+  closeModal('purchaseModal');
 }
 
 function addPurchaseItem() {
@@ -326,6 +438,23 @@ function renderPurchaseItems() {
     </tr>`).join('');
 }
 
+async function editPurchaseById(id) {
+  const p = DATA.purchases.find(x => x._id === id);
+  if (!p) return;
+  await openPurchaseModal();
+  document.getElementById('purTitle').textContent = 'Edit Purchase ' + p.purchase_no;
+  document.getElementById('p_supplier').value = p.supplier_id || '';
+  document.getElementById('p_paid').value = p.paid || 0;
+  document.getElementById('p_pmethod').value = p.payment_method || 'cash';
+  document.getElementById('p_ref').value = p.invoice_ref || '';
+  purchaseItems = p.items.map(it => ({
+    item_id: it.item_id, item_name: it.item_name,
+    qty: it.qty, cost: it.cost, total: it.qty * it.cost
+  }));
+  renderPurchaseItems();
+  window.__editingPurchaseId = id;
+}
+
 async function savePurchase() {
   const supplierId = document.getElementById('p_supplier').value;
   if (!supplierId) return alert('Select supplier');
@@ -340,30 +469,49 @@ async function savePurchase() {
     payment_method: document.getElementById('p_pmethod').value,
     invoice_ref: document.getElementById('p_ref').value
   };
-  const r = await fetch(API + '/purchases', { method: 'POST', headers: H, body: JSON.stringify(data) });
+
+  const editId = window.__editingPurchaseId;
+  const url = editId ? API + '/purchases/' + editId : API + '/purchases';
+  const method = editId ? 'PUT' : 'POST';
+
+  const r = await fetch(url, { method, headers: H, body: JSON.stringify(data) });
   const res = await r.json();
   if (res.error) return alert('Error: ' + res.error);
-  alert('✅ Purchase ' + res.purchase_no);
+  toast(editId ? '✅ Purchase updated' : '✅ Purchase saved');
+  window.__editingPurchaseId = null;
   closeModal('purchaseModal');
-  loadPurchases();
+  refreshAll(true);
 }
 
-// ============ NEW BILL ============
-let billItems = [];
-async function prepareNewBill() {
-  itemsCache = await fetch(API + '/items', { headers: H }).then(r => r.json());
-  customersCache = await fetch(API + '/customers', { headers: H }).then(r => r.json());
+async function deletePurchase(id, no) {
+  if (!confirmDelete('Purchase: ' + no + '\n\nStock අඩු වෙයි + supplier owed update වෙයි.')) return;
+  const r = await fetch(API + '/purchases/' + id, { method: 'DELETE', headers: H });
+  const d = await r.json();
+  if (d.ok) { toast('✅ ' + d.message); refreshAll(true); }
+  else toast('❌ ' + d.error, 'error');
+}
 
-  // customer dropdown
+// ============================================================
+// NEW BILL
+// ============================================================
+async function prepareNewBill() {
+  await refreshAll(true);
+
   document.getElementById('customerSelect').innerHTML =
     '<option value="">-- Walk-in Customer --</option>' +
     customersCache.map(c => `<option value="${c._id}">${c.name} (${c.phone || 'no phone'})</option>`).join('');
 
-  // item dropdown
   document.getElementById('itemSelect').innerHTML =
-    itemsCache.map(i => `<option value="${i._id}">${i.name} - Rs ${i.price}</option>`).join('');
+    itemsCache.map(i => `<option value="${i._id}">${i.name} - ${fmt(i.price)}</option>`).join('');
 
-  billItems = [];
+  if (!window.__editingInvoiceId) {
+    billItems = [];
+    document.getElementById('billTitle').textContent = 'Create New Invoice';
+    document.getElementById('cancelEditBtn').style.display = 'none';
+  } else {
+    document.getElementById('billTitle').textContent = 'Edit Invoice';
+    document.getElementById('cancelEditBtn').style.display = 'block';
+  }
   renderBillItems();
   onItemSelect();
 }
@@ -424,7 +572,7 @@ function removeBillItem(i) { billItems.splice(i, 1); renderBillItems(); }
 function renderBillItems() {
   document.getElementById('billItems').innerHTML = billItems.map((b, i) => `
     <tr><td>${b.name}</td><td>${b.size || '-'}</td><td>${b.color || '-'}</td>
-    <td>${b.qty}</td><td>Rs ${b.price}</td><td>Rs ${b.price * b.qty}</td>
+    <td>${b.qty}</td><td>${fmt(b.price)}</td><td>${fmt(b.price * b.qty)}</td>
     <td><button class="btn btn-sm btn-danger" onclick="removeBillItem(${i})">✕</button></td></tr>`).join('');
   updateTotals();
 }
@@ -447,9 +595,13 @@ document.addEventListener('input', e => {
 function onPayTypeChange() {
   const t = document.getElementById('b_ptype').value;
   const paidEl = document.getElementById('b_paid');
-  if (t === 'pay_now') { paidEl.value = document.getElementById('sTotal').textContent; }
-  else if (t === 'cod') { paidEl.value = 0; }
-  else if (t === 'credit') { paidEl.value = 0; }
+  if (t === 'pay_now') {
+    const sub = billItems.reduce((s, b) => s + b.price * b.qty, 0);
+    const disc = parseFloat(document.getElementById('b_discount').value) || 0;
+    paidEl.value = (sub - disc).toFixed(2);
+  } else {
+    paidEl.value = 0;
+  }
   updateTotals();
 }
 
@@ -476,90 +628,179 @@ async function saveInvoice(printAfter) {
     notes: document.getElementById('b_notes').value
   };
 
-  const r = await fetch(API + '/invoices', { method: 'POST', headers: H, body: JSON.stringify(data) });
+  const editId = window.__editingInvoiceId;
+  const url = editId ? API + '/invoices/' + editId : API + '/invoices';
+  const method = editId ? 'PUT' : 'POST';
+
+  const r = await fetch(url, { method, headers: H, body: JSON.stringify(data) });
   const res = await r.json();
   if (res.error) return alert('Error: ' + res.error);
 
-  alert('✅ Invoice ' + res.invoice_no + '\nProfit: Rs ' + res.profit.toLocaleString());
-  if (printAfter || confirm('Open invoice for printing?')) {
-    window.open('/invoice.html?id=' + res.id, '_blank');
+  if (editId) {
+    toast('✅ Invoice updated');
+    window.__editingInvoiceId = null;
+    document.getElementById('cancelEditBtn').style.display = 'none';
+    document.getElementById('billTitle').textContent = 'Create New Invoice';
+  } else {
+    alert('✅ Invoice ' + res.invoice_no + '\nProfit: ' + fmt(res.profit));
+    if (printAfter || confirm('Open invoice for printing?')) {
+      window.open('/invoice.html?id=' + res.id, '_blank');
+    }
   }
   prepareNewBill();
   document.getElementById('b_paid').value = 0;
   document.getElementById('b_discount').value = 0;
+  document.getElementById('b_notes').value = '';
 }
 
-// ============ INVOICES ============
-async function loadInvoices() {
-  const inv = await fetch(API + '/invoices', { headers: H }).then(r => r.json());
+function cancelEdit() {
+  window.__editingInvoiceId = null;
+  prepareNewBill();
+  toast('Edit cancelled');
+}
+
+// ============================================================
+// INVOICES
+// ============================================================
+function renderInvoices(inv) {
+  if (!inv.length) {
+    document.getElementById('invTable').innerHTML = '<tr><td colspan="9"><div class="empty"><div class="icon">📄</div>No invoices</div></td></tr>';
+    return;
+  }
   document.getElementById('invTable').innerHTML = inv.map(i => `
-    <tr><td>${i.invoice_no}</td><td>${i.customer_name || '-'}</td>
-    <td>${i.payment_type || '-'}</td>
-    <td>Rs ${(i.total || 0).toLocaleString()}</td>
-    <td>Rs ${(i.paid || 0).toLocaleString()}</td>
-    <td>Rs ${(i.balance || 0).toLocaleString()}</td>
-    <td style="color:var(--gold)">Rs ${(i.profit || 0).toLocaleString()}</td>
-    <td><span class="badge badge-${i.status}">${i.status}</span></td>
-    <td>
-      <a href="/invoice.html?id=${i._id}" target="_blank" class="btn btn-sm btn-gold">View</a>
-      ${i.balance > 0 ? `<button class="btn btn-sm" onclick="settlePayment('${i._id}', ${i.balance})">Pay</button>` : ''}
-    </td></tr>`).join('');
+    <tr>
+      <td>${i.invoice_no}</td>
+      <td>${i.customer_name || '-'}</td>
+      <td>${i.payment_type || '-'}</td>
+      <td>${fmt(i.total)}</td>
+      <td>${fmt(i.paid)}</td>
+      <td>${fmt(i.balance)}</td>
+      <td style="color:var(--gold)">${fmt(i.profit)}</td>
+      <td><span class="badge badge-${i.status}">${i.status}</span></td>
+      <td style="text-align:right;white-space:nowrap">
+        <a href="/invoice.html?id=${i._id}" target="_blank" class="btn btn-sm btn-gold">View</a>
+        <button class="btn btn-sm" onclick="editInvoice('${i._id}')">✏️</button>
+        ${i.balance > 0 ? `<button class="btn btn-sm btn-green" onclick="settlePayment('${i._id}', ${i.balance})">Pay</button>` : ''}
+        <button class="btn btn-sm btn-danger" onclick="deleteInvoice('${i._id}', '${esc(i.invoice_no)}')">🗑️</button>
+      </td>
+    </tr>`).join('');
+}
+
+async function editInvoice(id) {
+  try {
+    const inv = await fetch(API + '/invoices/' + id, { headers: H }).then(r => r.json());
+    if (inv.error) return toast('❌ ' + inv.error, 'error');
+    window.__editingInvoiceId = id;
+    await prepareNewBill();
+    document.getElementById('customerSelect').value = inv.customer_id || '';
+    document.getElementById('b_cname').value = inv.customer_name || '';
+    document.getElementById('b_cphone').value = inv.customer_phone || '';
+    document.getElementById('b_caddr').value = inv.customer_address || '';
+    document.getElementById('b_daddr').value = inv.delivery_address || '';
+    document.getElementById('b_discount').value = inv.discount || 0;
+    document.getElementById('b_paid').value = inv.paid || 0;
+    document.getElementById('b_pmethod').value = inv.payment_method || 'cash';
+    document.getElementById('b_ptype').value = inv.payment_type || 'pay_now';
+    document.getElementById('b_notes').value = inv.notes || '';
+    billItems = (inv.items || []).map(it => ({
+      id: it.item_id, name: it.item_name,
+      price: it.price, cost: it.cost || 0, qty: it.qty,
+      variantId: it.variantId, size: it.size || '', color: it.color || ''
+    }));
+    renderBillItems();
+    document.getElementById('billTitle').textContent = 'Edit Invoice ' + inv.invoice_no;
+    document.getElementById('cancelEditBtn').style.display = 'block';
+    // Switch page
+    currentPage = 'newbill';
+    document.querySelectorAll('[id^="page-"]').forEach(p => p.style.display = 'none');
+    document.getElementById('page-newbill').style.display = 'block';
+    document.querySelectorAll('.nav a').forEach(a => a.classList.remove('active'));
+    document.querySelectorAll('.nav a')[1].classList.add('active');
+    document.getElementById('sidebar').classList.remove('open');
+    toast('✏️ Editing ' + inv.invoice_no);
+  } catch (e) {
+    toast('❌ ' + e.message, 'error');
+  }
+}
+
+async function deleteInvoice(id, no) {
+  if (!confirmDelete('Invoice: ' + no + '\n\nRelated stock + journal ඔක්කොම delete වෙයි.')) return;
+  const r = await fetch(API + '/invoices/' + id, { method: 'DELETE', headers: H });
+  const d = await r.json();
+  if (d.ok) { toast('✅ ' + d.message); refreshAll(true); }
+  else toast('❌ ' + d.error, 'error');
 }
 
 async function settlePayment(id, balance) {
-  const amt = prompt('Amount received? (Balance: Rs ' + balance + ')', balance);
+  const amt = prompt('Amount received? (Balance: ' + fmt(balance) + ')', balance);
   if (!amt) return;
   const r = await fetch(API + '/invoices/' + id + '/payment', {
     method: 'PUT', headers: H, body: JSON.stringify({ paid: parseFloat(amt) })
   });
-  if ((await r.json()).ok) { alert('✅ Payment recorded'); loadInvoices(); }
+  if ((await r.json()).ok) { toast('✅ Payment recorded'); refreshAll(true); }
 }
 
-// ============ DELIVERY ============
-async function loadDelivery() {
-  const inv = await fetch(API + '/invoices', { headers: H }).then(r => r.json());
+// ============================================================
+// DELIVERY
+// ============================================================
+function renderDelivery(inv) {
   document.getElementById('delTable').innerHTML = inv.map(i => `
-    <tr><td>${i.invoice_no}</td><td>${i.customer_name || '-'}</td>
-    <td>${i.delivery_address || '-'}</td>
-    <td>${i.payment_type || '-'}</td>
-    <td><span class="badge badge-${i.delivery_status === 'delivered' ? 'delivered' : 'pending'}">${i.delivery_status}</span></td>
-    <td><select onchange="updateDelivery('${i._id}', this.value)" style="padding:6px;background:var(--black);color:#fff;border:1px solid #333;border-radius:6px">
-      <option ${i.delivery_status === 'pending' ? 'selected' : ''}>pending</option>
-      <option ${i.delivery_status === 'delivered' ? 'selected' : ''}>delivered</option>
-    </select></td></tr>`).join('');
+    <tr>
+      <td>${i.invoice_no}</td>
+      <td>${i.customer_name || '-'}</td>
+      <td>${i.delivery_address || '-'}</td>
+      <td>${i.payment_type || '-'} (${fmt(i.balance)} due)</td>
+      <td><span class="badge badge-${i.delivery_status === 'delivered' ? 'delivered' : 'pending'}">${i.delivery_status}</span></td>
+      <td><select onchange="updateDelivery('${i._id}', this.value)">
+        <option ${i.delivery_status === 'pending' ? 'selected' : ''}>pending</option>
+        <option ${i.delivery_status === 'delivered' ? 'selected' : ''}>delivered</option>
+      </select></td>
+    </tr>`).join('');
 }
 
 async function updateDelivery(id, val) {
   await fetch(API + '/invoices/' + id + '/delivery', { method: 'PUT', headers: H, body: JSON.stringify({ delivery_status: val }) });
-  loadDelivery();
+  toast('✅ Updated');
+  refreshAll(true);
 }
 
-// ============ JOURNAL ============
-async function loadJournal() {
-  const list = await fetch(API + '/journal', { headers: H }).then(r => r.json());
+// ============================================================
+// JOURNAL
+// ============================================================
+function renderJournal(list) {
+  if (!list.length) {
+    document.getElementById('journalTable').innerHTML = '<tr><td colspan="6"><div class="empty"><div class="icon">📒</div>No entries</div></td></tr>';
+    return;
+  }
   document.getElementById('journalTable').innerHTML = list.map(j => {
     const debit = j.lines.reduce((s, l) => s + (l.debit || 0), 0);
     const credit = j.lines.reduce((s, l) => s + (l.credit || 0), 0);
-    return `<tr><td>${new Date(j.date).toLocaleDateString()}</td>
-      <td>${j.description || '-'}</td><td>${j.refType || '-'}</td>
-      <td>Rs ${debit.toLocaleString()}</td><td>Rs ${credit.toLocaleString()}</td></tr>`;
+    return `<tr>
+      <td>${new Date(j.date).toLocaleDateString()}</td>
+      <td>${j.description || '-'}</td>
+      <td>${j.refType || '-'}</td>
+      <td>${fmt(debit)}</td>
+      <td>${fmt(credit)}</td>
+      <td style="text-align:right">
+        <button class="btn btn-sm btn-danger" onclick="deleteJournal('${j._id}')">🗑️</button>
+      </td></tr>`;
   }).join('');
 }
 
 function openJournalModal() {
   document.getElementById('j_desc').value = '';
   document.getElementById('journalRows').innerHTML = '';
-  addJournalRow(); addJournalRow();
+  addJournalRow();
+  addJournalRow();
   openModal('journalModal');
 }
 
 function addJournalRow() {
   const row = document.createElement('div');
-  row.style.cssText = 'display:flex;gap:6px;margin-bottom:6px';
   row.innerHTML = `
-    <input placeholder="Account" class="j-acc" style="flex:2;padding:8px;background:var(--black);border:1px solid #333;color:#fff;border-radius:6px">
-    <input placeholder="Debit" type="number" class="j-debit" style="width:100px;padding:8px;background:var(--black);border:1px solid #333;color:#fff;border-radius:6px">
-    <input placeholder="Credit" type="number" class="j-credit" style="width:100px;padding:8px;background:var(--black);border:1px solid #333;color:#fff;border-radius:6px">
+    <input placeholder="Account" class="j-acc">
+    <input placeholder="Debit" type="number" class="j-debit">
+    <input placeholder="Credit" type="number" class="j-credit">
     <button class="btn btn-sm btn-danger" onclick="this.parentElement.remove()">✕</button>
   `;
   document.getElementById('journalRows').appendChild(row);
@@ -578,15 +819,59 @@ async function saveJournal() {
     method: 'POST', headers: H,
     body: JSON.stringify({ description: document.getElementById('j_desc').value, lines })
   });
-  if ((await r.json()).id) { alert('✅ Entry saved'); closeModal('journalModal'); loadJournal(); }
+  if ((await r.json()).id) { toast('✅ Entry saved'); closeModal('journalModal'); refreshAll(true); }
 }
 
-// ============ EXPENSES ============
-async function loadExpenses() {
-  const list = await fetch(API + '/expenses', { headers: H }).then(r => r.json());
+async function deleteJournal(id) {
+  if (!confirmDelete('Journal entry?')) return;
+  const r = await fetch(API + '/journal/' + id, { method: 'DELETE', headers: H });
+  if ((await r.json()).ok) { toast('✅ Deleted'); refreshAll(true); }
+}
+
+// ============================================================
+// EXPENSES
+// ============================================================
+function renderExpenses(list) {
+  if (!list.length) {
+    document.getElementById('expTable').innerHTML = '<tr><td colspan="5"><div class="empty"><div class="icon">💰</div>No expenses</div></td></tr>';
+    return;
+  }
   document.getElementById('expTable').innerHTML = list.map(e => `
-    <tr><td>${e.title}</td><td>Rs ${(e.amount || 0).toLocaleString()}</td>
-    <td>${e.category || '-'}</td><td>${new Date(e.createdAt).toLocaleDateString()}</td></tr>`).join('');
+    <tr>
+      <td>${e.title}</td>
+      <td>${fmt(e.amount)}</td>
+      <td>${e.category || '-'}</td>
+      <td>${new Date(e.createdAt).toLocaleDateString()}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn btn-sm btn-gold" onclick='editExpense(${JSON.stringify(e).replace(/'/g, "\\'")})'>✏️</button>
+        <button class="btn btn-sm btn-danger" onclick="deleteExpense('${e._id}', '${esc(e.title)}')">🗑️</button>
+      </td>
+    </tr>`).join('');
+}
+
+async function editExpense(e) {
+  const title = prompt('Title:', e.title);
+  if (title === null) return;
+  const amount = prompt('Amount:', e.amount);
+  if (amount === null) return;
+  const category = prompt('Category:', e.category || '');
+  if (category === null) return;
+
+  const r = await fetch(API + '/expenses/' + e._id, {
+    method: 'PUT', headers: H,
+    body: JSON.stringify({ title, amount: parseFloat(amount) || 0, category })
+  });
+  const d = await r.json();
+  if (d.ok) { toast('✅ Expense updated'); refreshAll(true); }
+  else toast('❌ ' + d.error, 'error');
+}
+
+async function deleteExpense(id, title) {
+  if (!confirmDelete('Expense: ' + title)) return;
+  const r = await fetch(API + '/expenses/' + id, { method: 'DELETE', headers: H });
+  const d = await r.json();
+  if (d.ok) { toast('✅ ' + d.message); refreshAll(true); }
+  else toast('❌ ' + d.error, 'error');
 }
 
 async function saveExpense() {
@@ -595,20 +880,24 @@ async function saveExpense() {
     amount: parseFloat(document.getElementById('ex_amount').value) || 0,
     category: document.getElementById('ex_cat').value
   };
+  if (!data.title || !data.amount) return alert('Title + amount required');
   await fetch(API + '/expenses', { method: 'POST', headers: H, body: JSON.stringify(data) });
   document.getElementById('ex_title').value = '';
   document.getElementById('ex_amount').value = '';
   document.getElementById('ex_cat').value = '';
-  loadExpenses();
+  toast('✅ Added');
+  refreshAll(true);
 }
 
-// ============ SETTINGS ============
+// ============================================================
+// SETTINGS
+// ============================================================
 async function loadSettings() {
   const s = await fetch(API + '/settings').then(r => r.json());
   document.getElementById('st_brand').value = s.brand_name || '';
   document.getElementById('st_wa').value = s.whatsapp || '';
   document.getElementById('logoUrlText').textContent =
-    (s.logo_url || '').startsWith('data:') ? 'Current logo: Base64 (safe)' : 'Logo: ' + (s.logo_url || 'none');
+    (s.logo_url || '').startsWith('data:') ? 'Current: Base64 (safe)' : 'Logo: ' + (s.logo_url || 'none');
 }
 
 async function uploadLogo() {
@@ -617,8 +906,9 @@ async function uploadLogo() {
   const fd = new FormData();
   fd.append('logo', f);
   const r = await fetch(API + '/upload-logo', { method: 'POST', headers: HA, body: fd });
-  alert('✅ Logo uploaded');
-  location.reload();
+  const d = await r.json();
+  if (d.error) toast('❌ ' + d.error, 'error');
+  else { toast('✅ Logo uploaded'); setTimeout(() => location.reload(), 1000); }
 }
 
 async function saveSettings() {
@@ -629,7 +919,7 @@ async function saveSettings() {
       whatsapp: document.getElementById('st_wa').value
     })
   });
-  alert('Saved');
+  toast('✅ Settings saved');
 }
 
 async function changePassword() {
@@ -641,9 +931,14 @@ async function changePassword() {
     })
   });
   const res = await r.json();
-  if (res.ok) { alert('✅ Password changed'); document.getElementById('pw_old').value = ''; document.getElementById('pw_new').value = ''; }
-  else alert('❌ ' + (res.error || 'Failed'));
+  if (res.ok) {
+    toast('✅ Password changed');
+    document.getElementById('pw_old').value = '';
+    document.getElementById('pw_new').value = '';
+  } else toast('❌ ' + (res.error || 'Failed'), 'error');
 }
 
-// boot
-loadDashboard();
+// ============================================================
+// BOOT
+// ============================================================
+refreshAll(true);
