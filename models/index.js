@@ -4,32 +4,32 @@ const mongoose = require('mongoose');
 const userSchema = new mongoose.Schema({
   username: { type: String, unique: true, required: true },
   password: { type: String, required: true },
-  role: { type: String, default: 'admin' } // admin / cashier / manager
+  role: { type: String, default: 'admin' }
 }, { timestamps: true });
 
-// ============ ITEM (with variants) ============
+// ============ ITEM (variants + supplier) ============
 const variantSchema = new mongoose.Schema({
-  size: { type: String, default: '' },      // S, M, L, XL, XXL, or numeric
-  color: { type: String, default: '' },     // Red, Blue, Black...
+  size: { type: String, default: '' },
+  color: { type: String, default: '' },
   stock: { type: Number, default: 0 },
-  sku: { type: String, default: '' }        // optional per-variant code
+  sku: { type: String, default: '' }
 }, { _id: true });
 
 const itemSchema = new mongoose.Schema({
   code: { type: String, unique: true, sparse: true },
   name: { type: String, required: true },
   category: String,
-  subCategory: String,                      // e.g. "Custom T-Shirt", "Normal T-Shirt"
+  subCategory: String,
   price: { type: Number, default: 0 },
-  cost: { type: Number, default: 0 },       // buying cost (for profit calc)
-  stock: { type: Number, default: 0 },      // total stock (sum of variants if any)
+  cost: { type: Number, default: 0 },
+  stock: { type: Number, default: 0 },
   hasVariants: { type: Boolean, default: false },
   variants: [variantSchema],
   supplier: { type: mongoose.Schema.Types.ObjectId, ref: 'Supplier' },
-  supplierName: String,                     // quick display
+  supplierName: String,
   lowStockThreshold: { type: Number, default: 5 },
   imageUrl: String,
-  isCustomOrder: { type: Boolean, default: false }  // custom t-shirt / print
+  isCustomOrder: { type: Boolean, default: false }
 }, { timestamps: true });
 
 // ============ CUSTOMER ============
@@ -41,7 +41,7 @@ const customerSchema = new mongoose.Schema({
   notes: String
 }, { timestamps: true });
 
-// ============ SUPPLIER (NEW) ============
+// ============ SUPPLIER ============
 const supplierSchema = new mongoose.Schema({
   name: { type: String, required: true },
   phone: String,
@@ -52,7 +52,7 @@ const supplierSchema = new mongoose.Schema({
   totalOwed: { type: Number, default: 0 }
 }, { timestamps: true });
 
-// ============ PURCHASE (stock in from supplier) ============
+// ============ PURCHASE ============
 const purchaseItemSchema = new mongoose.Schema({
   item_id: mongoose.Schema.Types.ObjectId,
   item_name: String,
@@ -74,12 +74,12 @@ const purchaseSchema = new mongoose.Schema({
   paid: { type: Number, default: 0 },
   balance: { type: Number, default: 0 },
   payment_method: String,
-  invoice_ref: String,                       // supplier invoice number
+  invoice_ref: String,
   notes: String,
   date: { type: Date, default: Date.now }
 }, { timestamps: true });
 
-// ============ INVOICE (variant + pay-now + credit) ============
+// ============ INVOICE ============
 const invoiceItemSchema = new mongoose.Schema({
   item_id: mongoose.Schema.Types.ObjectId,
   item_name: String,
@@ -88,7 +88,7 @@ const invoiceItemSchema = new mongoose.Schema({
   color: String,
   qty: Number,
   price: Number,
-  cost: Number,                              // for profit calc at time of sale
+  cost: Number,
   total: Number
 }, { _id: false });
 
@@ -104,10 +104,10 @@ const invoiceSchema = new mongoose.Schema({
   total: { type: Number, default: 0 },
   paid: { type: Number, default: 0 },
   balance: { type: Number, default: 0 },
-  totalCost: { type: Number, default: 0 },   // sum of cost of items (for profit)
-  profit: { type: Number, default: 0 },      // total - totalCost - discount
-  payment_method: { type: String, default: 'cash' }, // cash / card / online / credit
-  payment_type: { type: String, default: 'pay_now' }, // pay_now / cod / credit
+  totalCost: { type: Number, default: 0 },
+  profit: { type: Number, default: 0 },
+  payment_method: { type: String, default: 'cash' },
+  payment_type: { type: String, default: 'pay_now' },
   status: { type: String, default: 'pending' },
   delivery_status: { type: String, default: 'pending' },
   delivery_address: String,
@@ -115,15 +115,14 @@ const invoiceSchema = new mongoose.Schema({
   notes: String
 }, { timestamps: true });
 
-// ============ JOURNAL (double-entry accounting) ============
+// ============ JOURNAL ============
 const journalEntrySchema = new mongoose.Schema({
   date: { type: Date, default: Date.now },
-  ref: String,                               // invoice/purchase/expense id
-  refType: String,                           // invoice / purchase / expense / manual
+  ref: String,
+  refType: String,
   description: String,
-  // Each entry has debit & credit lines
   lines: [{
-    account: String,                         // Cash, Bank, Sales, Purchase, Expense, Receivable, Payable, Capital, COGS, Inventory
+    account: String,
     debit: { type: Number, default: 0 },
     credit: { type: Number, default: 0 }
   }],
@@ -135,7 +134,7 @@ const expenseSchema = new mongoose.Schema({
   title: String,
   amount: { type: Number, default: 0 },
   category: String,
-  paidVia: { type: String, default: 'cash' }, // cash / bank
+  paidVia: { type: String, default: 'cash' },
   date: { type: Date, default: Date.now },
   notes: String
 }, { timestamps: true });
