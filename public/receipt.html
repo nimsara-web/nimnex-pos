@@ -7,26 +7,34 @@
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:'Courier New',monospace;background:#f0f0f0;padding:20px;display:flex;justify-content:center}
-.receipt{background:#fff;padding:10px;width:80mm;font-size:12px;line-height:1.4}
+.receipt{background:#fff;padding:10px;width:80mm;font-size:12px;line-height:1.4;color:#000}
 .receipt.mm58{width:58mm;font-size:10px;padding:5px}
 .center{text-align:center}
 .bold{font-weight:bold}
-.lg{font-size:18px}
+.lg{font-size:18px;letter-spacing:2px}
 .sm{font-size:10px}
+.xs{font-size:9px}
 .line{border-top:1px dashed #000;margin:5px 0}
 .double{border-top:2px double #000;margin:5px 0}
 table{width:100%;font-size:inherit}
-td{padding:1px 0;vertical-align:top}
+td{padding:1px 0;vertical-align:top;word-break:break-word}
 .text-right{text-align:right}
 .logo{max-width:60mm;max-height:20mm;margin:5px auto;display:block}
-.actions{max-width:400px;margin:0 auto 20px;display:flex;gap:10px;justify-content:center}
-.actions button{padding:10px 20px;background:#0a0a0a;color:#d4af37;border:1px solid #d4af37;border-radius:6px;cursor:pointer;font-weight:bold}
+.actions{max-width:400px;margin:0 auto 20px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.actions button{padding:10px 20px;background:#0a0a0a;color:#d4af37;border:1px solid #d4af37;border-radius:6px;cursor:pointer;font-weight:bold;font-size:14px}
 .actions select{padding:10px;background:#fff;border:1px solid #333;border-radius:6px;font-size:14px}
+.payment-status-banner{padding:6px;text-align:center;font-weight:bold;margin:5px 0;letter-spacing:1px;font-size:13px}
+.payment-status-banner.paid{background:#d4f5e0;color:#0a7a3a;border:1px solid #0a7a3a}
+.payment-status-banner.not-paid{background:#fde0e3;color:#a01f2a;border:1px solid #a01f2a}
+.payment-status-banner.partial{background:#fff3cd;color:#856404;border:1px solid #856404}
+.section-box{border:1px solid #000;padding:5px;margin:5px 0}
+.section-box h5{font-size:10px;text-transform:uppercase;margin-bottom:3px;font-weight:bold;letter-spacing:1px}
 @media print{
-  body{background:#fff;padding:0}
+  body{background:#fff;padding:0;display:block}
   .actions{display:none}
-  .receipt{width:auto}
-  @page{margin:0}
+  .receipt{width:auto;max-width:80mm;margin:0}
+  .receipt.mm58{max-width:58mm}
+  @page{margin:2mm}
 }
 </style>
 </head>
@@ -59,7 +67,6 @@ function setSize() {
 
 async function load() {
   try {
-    // Load invoice + settings
     const [inv, settings] = await Promise.all([
       fetch('/api/invoices/' + id, { headers: { 'Authorization': 'Bearer ' + token } }).then(r => r.json()),
       fetch('/api/settings').then(r => r.json())
@@ -71,20 +78,28 @@ async function load() {
     }
 
     const logo = settings.logo_url || '';
+    const brand = settings.brand_name || 'NIMNEX BRAND';
     const f = n => Number(n || 0).toFixed(2);
-    const date = new Date(inv.createdAt || inv.created_at).toLocaleString();
+    const date = new Date(inv.createdAt).toLocaleString();
+
+    // Payment status
+    let payStatus = 'NOT PAID';
+    let payClass = 'not-paid';
+    if (inv.balance <= 0) { payStatus = 'PAID ✅'; payClass = 'paid'; }
+    else if (inv.paid > 0) { payStatus = 'PARTIAL — Due: Rs ' + f(inv.balance); payClass = 'partial'; }
 
     let html = `
       ${logo ? `<img src="${logo}" class="logo" onerror="this.style.display='none'">` : ''}
-      <div class="center bold lg">${settings.brand_name || 'NIMNEX BRAND'}</div>
-      ${settings.address ? `<div class="center sm">${settings.address}</div>` : ''}
-      ${settings.whatsapp ? `<div class="center sm">📱 ${settings.whatsapp}</div>` : ''}
+      <div class="center bold lg">${brand}</div>
+      ${settings.address ? `<div class="center xs">${settings.address}</div>` : ''}
+      ${settings.whatsapp ? `<div class="center xs">📱 ${settings.whatsapp}</div>` : ''}
+      <div class="double"></div>
+      <div class="payment-status-banner ${payClass}">${payStatus}</div>
       <div class="double"></div>
       <div>Invoice: <span class="bold">${inv.invoice_no}</span></div>
       <div>Date: ${date}</div>
       <div>Customer: ${inv.customer_name || 'Walk-in'}</div>
       ${inv.customer_phone ? `<div>Phone: ${inv.customer_phone}</div>` : ''}
-      ${inv.needsDelivery ? `<div>Delivery: ${inv.delivery_area || 'N/A'} (Rs ${f(inv.delivery_fee)})</div>` : ''}
       <div class="line"></div>
       <table>
         <tr><td><b>Item</b></td><td class="text-right"><b>Qty</b></td><td class="text-right"><b>Total</b></td></tr>
@@ -92,33 +107,42 @@ async function load() {
 
     inv.items.forEach(it => {
       html += `
-        <tr>
-          <td colspan="3">${it.item_name}${it.size ? ' ('+it.size+')' : ''}${it.color ? ' '+it.color : ''}</td>
-        </tr>
-        <tr>
-          <td></td>
-          <td class="text-right">${it.qty} x ${f(it.price)}</td>
-          <td class="text-right">${f(it.total)}</td>
-        </tr>
+        <tr><td colspan="3">${it.item_name}${it.size ? ' ('+it.size+')' : ''}</td></tr>
+        <tr><td></td><td class="text-right">${it.qty} x ${f(it.price)}</td><td class="text-right">${f(it.total)}</td></tr>
       `;
     });
 
-    html += `
-      </table>
-      <div class="line"></div>
-      <table>
-        <tr><td>Subtotal</td><td class="text-right">Rs ${f(inv.subtotal)}</td></tr>
-    `;
+    html += `</table><div class="line"></div><table>`;
+    html += `<tr><td>Subtotal</td><td class="text-right">Rs ${f(inv.subtotal)}</td></tr>`;
     if (inv.discount > 0) html += `<tr><td>Discount</td><td class="text-right">- Rs ${f(inv.discount)}</td></tr>`;
-    if (inv.delivery_fee > 0) html += `<tr><td>Delivery Fee</td><td class="text-right">Rs ${f(inv.delivery_fee)}</td></tr>`;
+    if (inv.needsDelivery && inv.delivery_fee > 0) html += `<tr><td>Delivery Fee</td><td class="text-right">Rs ${f(inv.delivery_fee)}</td></tr>`;
     html += `
-        <tr class="bold"><td>TOTAL</td><td class="text-right">Rs ${f(inv.total)}</td></tr>
-        <tr><td>Paid</td><td class="text-right">Rs ${f(inv.paid)}</td></tr>
-        <tr class="bold"><td>Balance</td><td class="text-right">Rs ${f(inv.balance)}</td></tr>
-      </table>
+      <tr class="bold"><td>TOTAL</td><td class="text-right">Rs ${f(inv.total)}</td></tr>
+      <tr><td>Paid</td><td class="text-right">Rs ${f(inv.paid)}</td></tr>
+      <tr class="bold"><td>Balance</td><td class="text-right">Rs ${f(inv.balance)}</td></tr>
+    </table>`;
+
+    // DELIVERY section
+    if (inv.needsDelivery === true) {
+      html += `<div class="double"></div><div class="section-box"><h5>🚚 DELIVERY TO</h5>`;
+      html += `<div><b>${inv.recipient_name || inv.customer_name || '-'}</b></div>`;
+      if (inv.recipient_phone || inv.customer_phone) html += `<div>📞 ${inv.recipient_phone || inv.customer_phone}</div>`;
+      html += `<div>${inv.recipient_address || inv.delivery_address || inv.customer_address || '-'}</div>`;
+      if (inv.delivery_area) html += `<div>Area: ${inv.delivery_area}</div>`;
+      if (inv.recipient_notes) html += `<div class="xs">Note: ${inv.recipient_notes}</div>`;
+      html += `</div>`;
+    } else {
+      // PICKUP section
+      html += `<div class="double"></div><div class="section-box"><h5>📍 PICKUP</h5>`;
+      html += `<div>${inv.pickup_location || settings.pickup_location || 'Store pickup'}</div>`;
+      if (inv.pickup_notes) html += `<div class="xs">${inv.pickup_notes}</div>`;
+      html += `</div>`;
+    }
+
+    html += `
       <div class="double"></div>
-      <div class="center sm">${settings.receipt_footer || 'Thank you! Come again.'}</div>
-      <div class="center sm">Powered by NIMNEX POS</div>
+      <div class="center xs">${settings.receipt_footer || 'Thank you! Come again.'}</div>
+      <div class="center xs" style="margin-top:3px">Powered by NIMNEX POS</div>
     `;
 
     document.getElementById('receiptBox').innerHTML = html;
