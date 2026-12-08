@@ -1768,9 +1768,14 @@ async function loadSettings() {
   const s = await fetch(API + '/settings').then(r => r.json());
   document.getElementById('st_brand').value = s.brand_name || '';
   document.getElementById('st_wa').value = s.whatsapp || '';
+  document.getElementById('st_fb').value = s.facebook || '';
+  document.getElementById('st_tiktok').value = s.tiktok || '';
+  document.getElementById('st_ig').value = s.instagram || '';
+  document.getElementById('st_web').value = s.website || '';
   document.getElementById('st_addr').value = s.address || '';
   document.getElementById('st_footer').value = s.receipt_footer || '';
   document.getElementById('st_pickup').value = s.pickup_location || '';
+
   const logoUrl = s.logo_url || '';
   const preview = document.getElementById('logoPreview');
   const fallback = document.getElementById('logoPreviewFallback');
@@ -1822,6 +1827,10 @@ async function saveSettings() {
     body: JSON.stringify({
       brand_name: document.getElementById('st_brand').value,
       whatsapp: document.getElementById('st_wa').value,
+      facebook: document.getElementById('st_fb').value,
+      tiktok: document.getElementById('st_tiktok').value,
+      instagram: document.getElementById('st_ig').value,
+      website: document.getElementById('st_web').value,
       address: document.getElementById('st_addr').value,
       receipt_footer: document.getElementById('st_footer').value,
       pickup_location: document.getElementById('st_pickup').value
