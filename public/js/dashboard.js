@@ -1,3 +1,4 @@
+// ============ dashboard.js (MongoDB version) ============
 const token = localStorage.getItem('token');
 if(!token) location.href='/';
 const API = '/api';
@@ -54,12 +55,12 @@ async function loadItems(){
   const r = await fetch(API+'/items',{headers:H});
   itemsCache = await r.json();
   document.getElementById('itemsTable').innerHTML = itemsCache.map(i=>`
-    <tr><td>${i.code}</td><td>${i.name}</td><td>${i.category||'-'}</td>
+    <tr><td>${i.code||'-'}</td><td>${i.name}</td><td>${i.category||'-'}</td>
     <td>Rs ${Number(i.price).toLocaleString()}</td>
     <td style="color:${i.stock<=5?'var(--red)':'#fff'}">${i.stock}</td>
     <td>
-      <button class="btn btn-sm btn-gold" onclick='editItem(${JSON.stringify(i)})'>Edit</button>
-      <button class="btn btn-sm btn-danger" onclick="delItem(${i.id})">Del</button>
+      <button class="btn btn-sm btn-gold" onclick='editItem(${JSON.stringify(i).replace(/'/g,"\\'")})'>Edit</button>
+      <button class="btn btn-sm btn-danger" onclick="delItem('${i._id}')">Del</button>
     </td></tr>`).join('');
 }
 function openItemModal(){
@@ -67,8 +68,8 @@ function openItemModal(){
   openModal('itemModal');
 }
 function editItem(it){
-  document.getElementById('itemId').value = it.id;
-  document.getElementById('i_code').value = it.code;
+  document.getElementById('itemId').value = it._id;
+  document.getElementById('i_code').value = it.code||'';
   document.getElementById('i_name').value = it.name;
   document.getElementById('i_cat').value = it.category||'';
   document.getElementById('i_price').value = it.price;
@@ -127,7 +128,7 @@ async function loadInvoices(){
     <td>Rs ${Number(i.paid).toLocaleString()}</td>
     <td>Rs ${Number(i.balance).toLocaleString()}</td>
     <td><span class="badge badge-${i.status}">${i.status}</span></td>
-    <td><a href="/invoice.html?id=${i.id}" class="btn btn-sm btn-gold" target="_blank">View</a></td></tr>`).join('');
+    <td><a href="/invoice.html?id=${i._id}" class="btn btn-sm btn-gold" target="_blank">View</a></td></tr>`).join('');
 }
 
 // ============ NEW BILL ============
@@ -137,19 +138,19 @@ async function loadItemSelect(){
   const items = await r.json();
   itemsCache = items;
   document.getElementById('itemSelect').innerHTML = items.map(i=>
-    `<option value="${i.id}">${i.name} - Rs ${i.price} (stock: ${i.stock})</option>`).join('');
+    `<option value="${i._id}">${i.name} - Rs ${i.price} (stock: ${i.stock})</option>`).join('');
   billItems = [];
   renderBillItems();
 }
 function addItem(){
-  const id = parseInt(document.getElementById('itemSelect').value);
+  const id = document.getElementById('itemSelect').value;
   const qty = parseInt(document.getElementById('itemQty').value)||1;
-  const item = itemsCache.find(i=>i.id===id);
+  const item = itemsCache.find(i=>i._id===id);
   if(!item) return;
   if(item.stock < qty){ alert('Not enough stock!'); return; }
   const ex = billItems.find(b=>b.id===id);
   if(ex) ex.qty += qty;
-  else billItems.push({id:item.id, name:item.name, price:item.price, qty});
+  else billItems.push({id:item._id, name:item.name, price:item.price, qty});
   renderBillItems();
 }
 function removeBillItem(idx){ billItems.splice(idx,1); renderBillItems(); }
@@ -205,7 +206,7 @@ async function loadDelivery(){
     <td>${i.delivery_address||'-'}</td>
     <td><span class="badge badge-${i.delivery_status==='delivered'?'delivered':'pending'}">${i.delivery_status}</span></td>
     <td>
-      <select onchange="updateDelivery(${i.id},this.value)" style="padding:6px;background:var(--black);color:#fff;border:1px solid #333;border-radius:6px">
+      <select onchange="updateDelivery('${i._id}',this.value)" style="padding:6px;background:var(--black);color:#fff;border:1px solid #333;border-radius:6px">
         <option ${i.delivery_status==='pending'?'selected':''}>pending</option>
         <option ${i.delivery_status==='delivered'?'selected':''}>delivered</option>
       </select>
@@ -222,7 +223,7 @@ async function loadExpenses(){
   const ex = await r.json();
   document.getElementById('expTable').innerHTML = ex.map(e=>`
     <tr><td>${e.title}</td><td>Rs ${Number(e.amount).toLocaleString()}</td>
-    <td>${e.category||'-'}</td><td>${new Date(e.date).toLocaleDateString()}</td></tr>`).join('');
+    <td>${e.category||'-'}</td><td>${new Date(e.createdAt).toLocaleDateString()}</td></tr>`).join('');
 }
 async function saveExpense(){
   await fetch(API+'/expenses',{method:'POST',headers:H,body:JSON.stringify({
@@ -242,7 +243,12 @@ async function loadSettings(){
   const s = await r.json();
   document.getElementById('st_brand').value = s.brand_name||'';
   document.getElementById('st_wa').value = s.whatsapp||'';
-  document.getElementById('logoUrlText').textContent = 'Current Logo URL: '+(s.logo_url||'');
+  const logo = s.logo_url || '';
+  document.getElementById('logoUrlText').textContent =
+    logo.startsWith('data:') ? 'Current Logo: Base64 in DB (safe!)' : 'Current Logo URL: '+(logo||'None');
+  // logo preview
+  const img = document.getElementById('logo');
+  if(img && logo) img.src = logo;
 }
 async function uploadLogo(){
   const f = document.getElementById('logoFile').files[0];
@@ -250,7 +256,7 @@ async function uploadLogo(){
   const fd = new FormData(); fd.append('logo', f);
   const r = await fetch(API+'/upload-logo',{method:'POST',headers:{'Authorization':'Bearer '+token},body:fd});
   const d = await r.json();
-  alert('Logo uploaded: '+d.url);
+  alert('✅ Logo saved to MongoDB as Base64 — safe from Render restarts!');
   location.reload();
 }
 async function saveSettings(){
