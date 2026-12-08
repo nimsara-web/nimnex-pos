@@ -12,7 +12,7 @@
     <div class="brand">
       <img id="logo" src="/uploads/logo.jpg" style="max-width:80px;border-radius:8px;margin-bottom:10px" onerror="this.style.display='none'">
       <h2>NIMNEX <span>BRAND</span></h2>
-      <p>POS SYSTEM v3.3</p>
+      <p>POS SYSTEM v3.4</p>
     </div>
     <nav class="nav">
       <a href="#" class="active" onclick="showPage('dash',this);return false"><span class="ico">📊</span> Dashboard</a>
@@ -187,9 +187,14 @@
       <div class="panel">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
           <h3 style="margin:0">💰 Account Balances</h3>
-          <button class="btn btn-sm btn-gold" onclick="loadMoney()">🔄 Refresh</button>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-sm btn-outline" onclick="migrateJournalAccounts()" title="Migrate old data">🔧 Migrate</button>
+            <button class="btn btn-sm btn-gold" onclick="loadMoney()">🔄 Refresh</button>
+          </div>
         </div>
-        <div class="stats-grid" id="moneyBalances"></div>
+        <div class="stats-grid" id="moneyBalances">
+          <div class="stat-card"><h4>Loading...</h4><div class="val">⏳</div></div>
+        </div>
       </div>
 
       <div class="panel">
