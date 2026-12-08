@@ -10,7 +10,18 @@ body{background:#f0f0f0;padding:20px}
 .invoice{max-width:800px;margin:0 auto;background:#fff;border:2px solid #0a0a0a;border-radius:12px;overflow:hidden}
 .top{background:#0a0a0a;color:#fff;padding:25px 30px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:15px}
 .brand-area{display:flex;align-items:center;gap:15px}
-.brand-area img{max-height:70px;max-width:100px;border-radius:8px;border:1px solid #d4af37;padding:4px;background:#fff;object-fit:contain}
+.brand-logo-wrap{
+  width:80px;height:80px;flex-shrink:0;
+  background:#fff;border:2px solid #d4af37;border-radius:10px;
+  display:flex;align-items:center;justify-content:center;
+  overflow:hidden;padding:4px;
+}
+.brand-logo-wrap img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+.brand-logo-wrap .fallback{
+  font-size:38px;color:#0a0a0a;font-weight:900;letter-spacing:-2px;
+  text-align:center;line-height:1;
+}
+.brand-logo-wrap .fallback span{color:#e63946}
 .brand-area h1{font-size:24px;letter-spacing:3px}
 .brand-area h1 span{color:#e63946}
 .brand-area p{font-size:11px;color:#d4af37;letter-spacing:2px;margin-top:2px}
@@ -68,7 +79,10 @@ tr:nth-child(even) td{background:#fafafa}
   <div id="invoiceContent" style="display:none">
     <div class="top">
       <div class="brand-area">
-        <img id="logoImg" src="/uploads/logo.jpg" alt="NIMNEX" onerror="this.style.display='none'">
+        <div class="brand-logo-wrap" id="logoWrap">
+          <div class="fallback" id="logoFallback">N<span>X</span></div>
+          <img id="logoImg" src="" alt="Logo" style="display:none">
+        </div>
         <div>
           <h1>NIMNEX <span>BRAND</span></h1>
           <p>PREMIUM BUSINESS SOLUTIONS</p>
@@ -118,9 +132,9 @@ tr:nth-child(even) td{background:#fafafa}
     </div>
 
     <div class="footer">
-      <div class="gold">NIMNEX BRAND</div>
+      <div class="gold" id="footerBrand">NIMNEX BRAND</div>
       Thank you for your business!
-      <div class="social">📱 WhatsApp: 0784280074 &nbsp;|&nbsp; FB / TikTok / WhatsApp: NIMNEX BRAND</div>
+      <div class="social" id="footerSocial">📱 WhatsApp: 0784280074 &nbsp;|&nbsp; FB / TikTok / WhatsApp: NIMNEX BRAND</div>
     </div>
   </div>
 </div>
@@ -130,23 +144,111 @@ const token = localStorage.getItem('token');
 const id = new URLSearchParams(location.search).get('id');
 if (!token) location.href = '/';
 
+// ============================================================
+// LOGO LOADING — Robust with fallback
+// ============================================================
+let logoResolved = false;
+
+function logoError(msg) {
+  if (logoResolved) return;
+  logoResolved = true;
+  console.warn('⚠️ Logo failed:', msg);
+  const img = document.getElementById('logoImg');
+  const fallback = document.getElementById('logoFallback');
+  if (img) { img.style.display = 'none'; img.src = ''; }
+  if (fallback) fallback.style.display = 'block';
+}
+
+function logoSuccess(src) {
+  if (!src) return logoError('empty src');
+  if (logoResolved) return;
+
+  const img = document.getElementById('logoImg');
+  const fallback = document.getElementById('logoFallback');
+  if (!img) return;
+
+  // Test load first (hidden), then swap
+  const test = new Image();
+  let done = false;
+
+  const timeout = setTimeout(() => {
+    if (done) return;
+    done = true;
+    logoError('timeout');
+  }, 5000);
+
+  test.onload = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timeout);
+    logoResolved = true;
+    img.src = src;
+    img.style.display = 'block';
+    if (fallback) fallback.style.display = 'none';
+    console.log('✅ Logo loaded, size:', test.width + 'x' + test.height);
+  };
+
+  test.onerror = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timeout);
+    logoError('image load error');
+  };
+
+  test.src = src;
+}
+
+async function loadLogo() {
+  try {
+    console.log('Fetching settings...');
+    const sr = await fetch('/api/settings');
+    if (!sr.ok) return logoError('settings status ' + sr.status);
+
+    const settings = await sr.json();
+    console.log('Settings:', {
+      logoType: settings.logo_url?.startsWith('data:') ? 'Base64' : settings.logo_url?.startsWith('http') ? 'URL' : settings.logo_url?.startsWith('/') ? 'File path (bad)' : 'None',
+      logoLen: settings.logo_url?.length || 0,
+      brand: settings.brand_name
+    });
+
+    // Footer
+    if (settings.brand_name) {
+      document.getElementById('footerBrand').textContent = settings.brand_name;
+    }
+    document.getElementById('footerSocial').innerHTML =
+      '📱 WhatsApp: ' + (settings.whatsapp || '0784280074') +
+      ' &nbsp;|&nbsp; FB / TikTok / WhatsApp: ' + (settings.brand_name || 'NIMNEX BRAND');
+
+    // Try Base64 first
+    if (settings.logo_url && (settings.logo_url.startsWith('data:') || settings.logo_url.startsWith('http'))) {
+      logoSuccess(settings.logo_url);
+    } else if (settings.logo_url && settings.logo_url.startsWith('/uploads/')) {
+      // Old file path — try it, but it will likely fail on Render restart
+      console.warn('Old file-based logo, trying:', settings.logo_url);
+      logoSuccess(settings.logo_url);
+    } else {
+      // No logo — try default, will fail → fallback
+      logoError('no logo in settings');
+    }
+  } catch (e) {
+    console.error('Logo load exception:', e);
+    logoError(e.message);
+  }
+}
+
+// ============================================================
+// INVOICE LOAD
+// ============================================================
 async function load() {
   try {
     if (!id) { showError('No invoice ID'); return; }
+
+    // Load logo (parallel)
+    loadLogo();
+
     const r = await fetch('/api/invoices/' + id, { headers: { 'Authorization': 'Bearer ' + token } });
     if (!r.ok) { showError('Invoice not found (' + r.status + ')'); return; }
     const inv = await r.json();
-
-    try {
-      const sr = await fetch('/api/settings');
-      const settings = await sr.json();
-      if (settings.logo_url) document.getElementById('logoImg').src = settings.logo_url;
-      if (settings.brand_name) document.querySelector('.footer .gold').textContent = settings.brand_name;
-      if (settings.whatsapp) {
-        document.querySelector('.footer .social').innerHTML =
-          '📱 WhatsApp: ' + settings.whatsapp + ' &nbsp;|&nbsp; FB / TikTok / WhatsApp: ' + (settings.brand_name || 'NIMNEX BRAND');
-      }
-    } catch (e) {}
 
     document.getElementById('invNo').textContent = '#' + (inv.invoice_no || 'N/A');
     const dateStr = inv.createdAt || inv.created_at;
@@ -160,7 +262,7 @@ async function load() {
     document.getElementById('pStatus').textContent = status;
     document.getElementById('pStatus').className = 'badge badge-' + status;
 
-    // Delivery info
+    // Delivery
     if (inv.needsDelivery) {
       const ds = (inv.delivery_status || 'pending').replace(/_/g, ' ').toUpperCase();
       document.getElementById('deliveryInfo').innerHTML =
@@ -170,6 +272,7 @@ async function load() {
         '<span style="color:#888">📍 Pickup / Walk-in — No delivery</span>';
     }
 
+    // Items
     const items = inv.items || [];
     if (!items.length) {
       document.getElementById('invItems').innerHTML =
@@ -184,6 +287,7 @@ async function load() {
         </tr>`).join('');
     }
 
+    // Totals
     const f = n => 'Rs ' + Number(n || 0).toLocaleString();
     document.getElementById('tSub').textContent = f(inv.subtotal);
     document.getElementById('tDisc').textContent = f(inv.discount);
